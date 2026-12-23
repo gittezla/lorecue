@@ -1,13 +1,10 @@
 package io.github.gittezla.lorecue.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.View
 import androidx.appcompat.app.AlertDialog
-import androidx.core.net.toUri
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.gittezla.lorecue.R
 import io.github.gittezla.lorecue.core.AiChoice
@@ -90,13 +87,7 @@ internal class AiScreen(host: Shell, private val book: String = "") : Screen(hos
         }
     }
 
-    private fun openSetup() {
-        try {
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, "${lorecue.prefs.loreUrl.trimEnd('/')}/setup#ai".toUri()))
-        } catch (_: ActivityNotFoundException) {
-            host.toast(R.string.no_browser)
-        }
-    }
+    private fun openSetup() = host.openPage("${lorecue.prefs.loreUrl.trimEnd('/')}/setup#ai")
 
     private fun enterKey(p: AiProvider) {
         val field = ctx.field(s(R.string.ai_key), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)

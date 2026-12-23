@@ -41,6 +41,7 @@ internal class LoreServerScreen(host: Shell, private val first: Boolean = false)
                 ctx.item(s(R.string.lore_server_story), s(R.string.lore_server_story_text), R.drawable.ic_story),
                 ctx.item(s(R.string.lore_server_ask), s(R.string.lore_server_ask_text), R.drawable.ic_question),
             ), top = if (first) 20 else 8)
+            add(ctx.button(s(R.string.lore_server_guide), Kind.TEXT) { host.openPage("$PROJECT#3-start-the-lorecue-server") }, WRAP, top = 4)
             if (!first) add(ctx.text(s(R.string.lore_server_optional), Type.LABEL, R.color.ink_muted), top = 14)
             add(server, top = 20)
             add(ctx.text(s(R.string.lore_server_token), Type.LABEL), top = 12)

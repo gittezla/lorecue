@@ -1,10 +1,25 @@
 package io.github.gittezla.lorecue.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.core.net.toUri
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.gittezla.lorecue.R
 import io.github.gittezla.lorecue.core.Note
 import io.github.gittezla.lorecue.core.TimeText
 import io.github.gittezla.lorecue.sync.SyncReason
+
+/** The page of the project, with the guide, new versions and the place to report a problem. */
+internal const val PROJECT = "https://github.com/gittezla/lorecue"
+
+/** Opens an address in the browser. */
+internal fun Shell.openPage(address: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, address.toUri()))
+    } catch (_: ActivityNotFoundException) {
+        toast(R.string.no_browser)
+    }
+}
 
 /* The three ways to use a book. Reading and listening in parallel is reading while the audio plays. */
 

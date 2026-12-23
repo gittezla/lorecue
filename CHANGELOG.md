@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+
+- The settings lead to the project page on GitHub, and the page that asks for a Lorecue server leads to the guide
+
 ## 0.7.1
 
 - The estimate for summaries was much too low for some models, and the server then stopped before the book was finished. It now counts corrections, and it knows the models at OpenRouter that cost several times as much for long requests

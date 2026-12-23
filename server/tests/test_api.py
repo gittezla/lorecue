@@ -13,7 +13,7 @@ from lorecue.auth import Auth
 
 
 def test_ping_needs_no_sign_in(http):
-    assert http("GET", "/ping") == (200, {"service": "lorecue", "version": "0.7.1", "api": 1})
+    assert http("GET", "/ping") == (200, {"service": "lorecue", "version": "0.7.2", "api": 1})
 
 
 CALLS = [("GET", "/v1/books"), ("GET", "/v1/books/story/text"), ("GET", "/v1/books/story/images/0"), ("GET", "/v1/books/story/knowledge"),

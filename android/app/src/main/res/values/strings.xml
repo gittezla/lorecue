@@ -75,6 +75,7 @@
     <string name="lore_server_token">This server receives your Audiobookshelf access token. Only enter one that you run yourself.</string>
     <string name="lore_server_checking">Checking the server</string>
     <string name="lore_server_confirm_plain">This server only offers http. Tap Add server again to use it.</string>
+    <string name="lore_server_guide">How to set one up</string>
     <string name="lore_server_added">Lorecue server added</string>
     <string name="lore_server_set_up">Set up a Lorecue server</string>
     <string name="lore_server_can_ask">Text, book knowledge and questions</string>
@@ -598,6 +599,8 @@
     <string name="storage_clear_text">Your positions and bookmarks are kept, and everything can be loaded again from your servers.</string>
     <string name="about">About</string>
     <string name="about_text">Free and open source</string>
+    <string name="project_page">Lorecue on GitHub</string>
+    <string name="project_page_text">Guide, new versions, and where to report a problem</string>
     <string name="licences">Licences</string>
     <string name="licence_app">Lorecue is released under the MIT License. It uses these libraries and fonts.</string>
     <string name="licence_texts">Licence texts</string>

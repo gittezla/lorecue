@@ -137,6 +137,7 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
             section(
                 R.string.about,
                 ctx.item(s(R.string.app_name), s(R.string.about_text), value = lorecue.version),
+                ctx.item(s(R.string.project_page), s(R.string.project_page_text)) { host.openPage(PROJECT) },
                 ctx.item(s(R.string.licences)) { host.open(LicencesScreen(host)) },
                 ctx.item(s(R.string.log), s(R.string.log_hint)) { host.open(LogScreen(host)) },
             )
