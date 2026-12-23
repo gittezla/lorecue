@@ -2,6 +2,7 @@ package io.github.gittezla.lorecue
 
 import android.content.ComponentName
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -15,8 +16,8 @@ import androidx.core.graphics.Insets
 import androidx.core.graphics.createBitmap
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import io.github.gittezla.lorecue.net.Tokens
 import io.github.gittezla.lorecue.data.TokenVault
+import io.github.gittezla.lorecue.net.Tokens
 import io.github.gittezla.lorecue.playback.PlaybackService
 import io.github.gittezla.lorecue.ui.Screen
 import io.github.gittezla.lorecue.ui.Shell
@@ -35,6 +36,7 @@ internal class ScreenRig(private val folder: String = "", signedIn: Boolean = tr
     val shell: Shell
 
     init {
+        loadFirstPicture()
         TestKeyStore.install()
         // A new process: the app remembers its graph in a static field
         Lorecue::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
@@ -60,6 +62,17 @@ internal class ScreenRig(private val folder: String = "", signedIn: Boolean = tr
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         shell = activity.window.decorView.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as Shell
         settle()
+    }
+
+    /**
+     * The graphics of Robolectric set themselves up with the first picture that is loaded. If two threads of the app do that
+     * at the same time, one uses the JNI environment of the other and the test process aborts. So this thread goes first.
+     */
+    private fun loadFirstPicture() {
+        val file = File.createTempFile("first", ".png")
+        file.outputStream().use { createBitmap(1, 1).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        checkNotNull(BitmapFactory.decodeFile(file.path))
+        file.delete()
     }
 
     /** Positions, bookmarks and listening times of somebody who is in the middle of a few books. */
