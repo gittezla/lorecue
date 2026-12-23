@@ -25,18 +25,31 @@ def merge(entries):
             aliases = list(old.get("aliases") or [])
             known = {fold(a) for a in aliases}
             aliases += [a for a in c.get("aliases") or [] if fold(a) not in known]
-            characters[fold(c["name"])] = {"name": c["name"], "aliases": aliases, "role": c["role"], "portrait": c["portrait"],
-                                           "chapter": e["index"]}
             for a in c.get("aliases") or []:                 # two names turned out to be one person
                 if fold(a) != fold(c["name"]):
-                    characters.pop(fold(a), None)
+                    joined = characters.pop(fold(a), None) or {}
+                    known = {fold(x) for x in [c["name"], *aliases]}
+                    aliases += [x for x in joined.get("aliases") or [] if fold(x) not in known]
+            characters[fold(c["name"])] = {"name": c["name"], "aliases": aliases, "role": c["role"], "portrait": c["portrait"],
+                                           "chapter": e["index"]}
         for t in e["terms"]:
             terms.pop(fold(t["name"]), None)
             terms[fold(t["name"])] = {**t, "chapter": e["index"]}
+    main = {}
+    for c in characters.values():
+        for a in c["aliases"]:
+            main.setdefault(fold(a), set()).add(c["name"])
+
+    def now(name):
+        """The name a character goes by at the end, unless two share the old one."""
+        found = main.get(fold(name), ())
+        return next(iter(found)) if fold(name) not in characters and len(found) == 1 else name
+    for e in entries:
         for r in e["relations"]:
-            pair = (fold(r["a"]), fold(r["b"]))
-            relations.pop(pair, None)
-            relations[pair] = {**r, "chapter": e["index"]}
+            a, b = now(r["a"]), now(r["b"])
+            relations.pop((fold(a), fold(b)), None)
+            if fold(a) != fold(b):                           # nobody is related to himself
+                relations[fold(a), fold(b)] = {**r, "a": a, "b": b, "chapter": e["index"]}
     return {"characters": list(characters.values()), "terms": list(terms.values()), "relations": list(relations.values()),
             "summaries": [{"index": e["index"], "title": e["title"], "summary": e["summary"]} for e in entries]}
 

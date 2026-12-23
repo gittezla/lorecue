@@ -86,6 +86,8 @@ One JSON file per book, the same whether it was made with an API key or by a cod
 - This is the spoiler rule. A chapter entry only contains what is known at the end of that chapter. The app shows an entry
   only when the reader has passed `until`. `ask` sends the AI provider nothing behind the reader's position.
 - `kind` of a term is one of `place`, `group`, `object`, `event`, `concept`.
+- If a character lists the name of another one in `aliases`, the two are one person from that chapter on. `state` then moves
+  earlier relations to the remaining name and leaves out the one between the two.
 - `portrait`, a term and a relation replace the earlier entry of the same name; `summary` and `events` do not repeat
   earlier chapters.
 - `appears: false` means the character is only mentioned.

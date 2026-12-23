@@ -90,6 +90,16 @@ def test_two_names_become_one_person(ready):
     assert [c["name"] for c in ready.knowledge.before("story", 2)["characters"]] == ["House"]
 
 
+def test_relations_follow_when_two_names_become_one_person(ready):
+    put(ready, 0, characters=[person("Lamp", aliases=["the light"]), person("House"), person("River")], relations=[
+        {"a": "Lamp", "kind": "protege of", "b": "House", "text": ""}, {"a": "the light", "kind": "enemy of", "b": "River", "text": "old"}])
+    put(ready, 1, characters=[person("House", aliases=["Lamp"])], relations=[{"a": "House", "kind": "feared by", "b": "River", "text": "new"}])
+    assert [(r["a"], r["b"]) for r in ready.knowledge.before("story", 1)["relations"]] == [("Lamp", "House"), ("Lamp", "River")]
+    state = ready.knowledge.before("story", 2)
+    assert next(c for c in state["characters"] if c["name"] == "House")["aliases"] == ["Lamp", "the light"]
+    assert [(r["a"], r["kind"], r["b"]) for r in state["relations"]] == [("House", "feared by", "River")]
+
+
 def test_rejected_entries_are_not_stored(ready):
     with pytest.raises(Rejected) as error:
         put(ready, 1, summary="")

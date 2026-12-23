@@ -121,7 +121,7 @@ def chapters(key):
         mark = "done" if c["done"] else "skip" if c.get("skip") else "open"
         print(f"{c['index']:>4}  {mark}  {c['characters']:>7}  {c['title']}")
     left = [c for c in rows if not c["done"] and not c.get("skip")]
-    print(f"Open: {len(left)} chapters, {sum(c['characters'] for c in left)} characters of text")
+    print(f"Open: {len(left)} chapter{'' if len(left) == 1 else 's'}, {sum(c['characters'] for c in left)} characters of text")
 
 
 def files(key, index):
