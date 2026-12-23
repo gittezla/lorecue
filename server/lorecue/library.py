@@ -23,8 +23,8 @@ SKIP = re.compile(
     r"advertisement|index|bibliography|endnotes|footnotes|notes|glossary|titelseite|titelblatt|impressum|inhalt|inhaltsverzeichnis|"
     r"widmung|danksagung|glossar|anmerkungen|couverture|sommaire|remerciements|dedicace|cubierta|portada|creditos|indice|"
     r"agradecimientos|dedicatoria|copertina|ringraziamenti|sommario|omslag|inhoud|inhoudsopgave|dankwoord|colofon"
-    r"|(table of contents|copyright (page|notice)|about the authors?|also by|by the same author|praise for|the full project gutenberg|"
-    r"project gutenberg|transcriber.?s? note|uber (den autor|die autorin|das buch)|table des matieres|mentions legales|sobre el autor)\b.*)", re.I)
+    r"|(table of contents|copyright (page|notice)|about the authors?|also by|by the same author|praise for|(the full )?project gutenberg(tm)?|"
+    r"transcriber.?s? note|uber (den autor|die autorin|das buch)|table des matieres|mentions legales|sobre el autor)\b.*)", re.I)
 LANGUAGES = {"english": "en", "eng": "en", "german": "de", "deutsch": "de", "ger": "de", "deu": "de", "french": "fr", "francais": "fr",
              "fre": "fr", "fra": "fr", "spanish": "es", "espanol": "es", "spa": "es", "italian": "it", "italiano": "it", "ita": "it",
              "dutch": "nl", "nederlands": "nl", "nld": "nl", "dut": "nl", "portuguese": "pt", "portugues": "pt", "por": "pt",

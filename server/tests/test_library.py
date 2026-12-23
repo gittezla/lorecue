@@ -122,6 +122,6 @@ def test_nothing_is_written_into_the_library(ready, folder):
 
 def test_front_matter_is_suggested_to_skip():
     long = {"heading": False, "sentences": ["word " * 100]}
-    titles = ["Copyright", "Danksagung", "Über den Autor", "The Copyright Lawyer", "Notes from Underground", "Chapter 1", "Part One"]
-    rows = outline([long] * 6 + [{"heading": True, "sentences": ["Part One"]}], [{"title": t, "paragraph": i} for i, t in enumerate(titles)])
-    assert [r["title"] for r in rows if r["skip"]] == ["Copyright", "Danksagung", "Über den Autor", "Part One"]
+    titles = ["Copyright", "Danksagung", "Über den Autor", "The Copyright Lawyer", "Notes from Underground", "Chapter 1", "THE FULL PROJECT GUTENBERG™ LICENSE", "Part One"]
+    rows = outline([long] * 7 + [{"heading": True, "sentences": ["Part One"]}], [{"title": t, "paragraph": i} for i, t in enumerate(titles)])
+    assert [r["title"] for r in rows if r["skip"]] == ["Copyright", "Danksagung", "Über den Autor", "THE FULL PROJECT GUTENBERG™ LICENSE", "Part One"]
