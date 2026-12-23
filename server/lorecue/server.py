@@ -320,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
         for key, b in app.library.books().items():
             meta = app.library.ready(key)
             if meta and app.auth.may_see(user, b["needs"]):
-                out.append({"key": key, "itemId": key, "title": b["title"], "author": b["author"], "timed": meta["timed"],
+                out.append({"key": key, "itemId": key, "ebookItemId": next(iter(b["needs"] - {key}), ""), "title": b["title"], "author": b["author"], "timed": meta["timed"],
                             "version": meta["version"], "knowledgeVersion": app.knowledge.version(key), "sentences": meta["sentences"],
                             "size": meta["size"], "images": len(meta["images"]), "imageBytes": meta["imageBytes"]})
         out.sort(key=lambda b: b["title"].casefold())

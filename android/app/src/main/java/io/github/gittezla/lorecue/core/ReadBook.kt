@@ -22,6 +22,8 @@ data class ReadEntry(
     val imageBytes: Long = 0,
     /** Version of the book knowledge ([Lore]), empty if there is none. */
     val knowledge: String = "",
+    /** Set if the e-book is an item of its own in Audiobookshelf. [itemId] is the audiobook then. */
+    val ebookItemId: String = "",
 )
 
 /** An image in the text, width and height in pixels. */

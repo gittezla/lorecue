@@ -40,11 +40,12 @@ Trouble with the key of an AI provider is never a 401, because the app would tak
 | `POST /v1/books/{key}/ask` | body `{"question","sentence" or "time","version","history":[{"question","answer"}]}` → `{"answer","chapter"}` |
 | `GET /v1/backup` / `POST /v1/backup` | bookmarks, reading positions and chats of this user, `{"device","data"}`, one version a day, 14 days |
 
-A book is `{"key","itemId","title","author","timed":bool,"version","knowledgeVersion","sentences","size","images","imageBytes"}`.
+A book is `{"key","itemId","ebookItemId","title","author","timed":bool,"version","knowledgeVersion","sentences","size","images","imageBytes"}`.
 `itemId` is the Audiobookshelf item, for books with and without audio. `timed` says that sentences carry audio times.
 `knowledgeVersion` is empty without knowledge. `version` changes whenever sentence numbers could have changed, and also
 when the audio times arrive. Knowledge survives the second case. If audiobook and e-book are separate items in
-Audiobookshelf, they appear here as one book with the id of the audiobook, and a user must be allowed to see both.
+Audiobookshelf, they appear here as one book with the id of the audiobook. `ebookItemId` is the other item then and empty otherwise. A user
+must be allowed to see both.
 
 In the answer to `ask`, `chapter` is the title of the chapter the reader is in. A part of the history may carry the
 `sentence` at which it was asked. The server drops parts that were asked further on in the book. Saving a backup answers

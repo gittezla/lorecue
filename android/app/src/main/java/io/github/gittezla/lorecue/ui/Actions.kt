@@ -14,10 +14,10 @@ internal fun Shell.listen(itemId: String) = chooseStart(itemId) { at ->
     open(PlayerScreen(this, itemId))
 }
 
-/** Read only, playback stays as it is. */
+/** Read only, playback stays as it is. From an e-book with a separate audiobook the reader gets the audiobook, it holds the listening position. */
 internal fun Shell.read(itemId: String) {
     val entry = lorecue.read.entryForItem(itemId) ?: return
-    open(ReaderScreen(this, entry.key, itemId))
+    open(ReaderScreen(this, entry.key, entry.itemId.ifEmpty { itemId }))
 }
 
 /** Listen, and the text follows the narration. */

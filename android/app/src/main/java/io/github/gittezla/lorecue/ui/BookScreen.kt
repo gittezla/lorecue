@@ -67,13 +67,13 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
             header(b)
             if (shelf.started || shelf.finished) add(state(b, shelf), top = 20)
             actions(b, shelf)
-            if (recap && text != null) add(ctx.recapRow({ host.open(RecapScreen(host, text.key, b.title, StoredReach(lorecue, text.key, itemId))) }) {
+            if (recap && text != null) add(ctx.recapRow({ host.open(RecapScreen(host, text.key, b.title, StoredReach(lorecue, text.key, text.itemId.ifEmpty { itemId }))) }) {
                 lorecue.read.closeRecap(text.key)
                 recap = false
                 render()
             }, top = 16)
             if (b.hasAudio) download(b)
-            if (text != null) knowledge(b, text.key)
+            if (text != null) knowledge(b, text.key, text.itemId.ifEmpty { itemId })
             chapters(b, progress?.time ?: 0.0)
         }
     }
@@ -167,13 +167,13 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
             .show()
     }
 
-    private fun LinearLayout.knowledge(b: Book, key: String) {
+    private fun LinearLayout.knowledge(b: Book, key: String, heardIn: String) {
         val known = lorecue.read.hasLore(key)
         val ask = lorecue.prefs.canAsk
         line()
         add(ctx.heading(s(R.string.about_this_book)), top = 20)
         add(ctx.text(s(if (known) R.string.spoiler_note else if (ask) R.string.no_knowledge_ask else R.string.no_knowledge), Type.SMALL, R.color.ink_muted), top = 2, bottom = 4)
-        val reach = StoredReach(lorecue, key, itemId)
+        val reach = StoredReach(lorecue, key, heardIn)
         if (known) {
             add(ctx.item(s(R.string.story_so_far), icon = R.drawable.ic_story) { host.open(LoreScreen(host, key, b.title, reach, LoreScreen.STORY)) })
             add(ctx.item(s(R.string.characters), icon = R.drawable.ic_person) { host.open(LoreScreen(host, key, b.title, reach, LoreScreen.PEOPLE)) })

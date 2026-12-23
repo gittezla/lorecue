@@ -115,6 +115,18 @@ class ReadStoreTest {
         assertNull(s.readAheadFor("", null))
     }
 
+    /** Audiobook and e-book can be two items in Audiobookshelf. Both lead to the same text, and the audiobook goes first. */
+    @Test
+    fun aSeparateEbookItemFindsTheText() {
+        list(entry("other", itemId = "txt2").put("ebookItemId", "aud"), entry("aud", itemId = "aud").put("ebookItemId", "txt"), entry("solo", itemId = "solo").put("ebookItemId", ""))
+        assertTrue(s.refreshList())
+        assertEquals("aud", s.entryForItem("aud")?.key)
+        assertEquals("aud", s.entryForItem("txt")?.key)
+        assertEquals("aud", s.entryForItem("txt")?.itemId)
+        assertNull(s.entryForItem("unknown"))
+        assertNull(s.entryForItem(""))
+    }
+
     @Test
     fun remembersPositionAndBookmarks() {
         assertNull(s.position("k"))

@@ -38,7 +38,8 @@ def test_book_list_and_text(ready, http):
     status, body = http("GET", "/v1/books", token="reader-token")
     assert status == 200 and body["features"] == {"ask": False}
     b = body["books"][0]
-    assert set(b) == {"key", "itemId", "title", "author", "timed", "version", "knowledgeVersion", "sentences", "size", "images", "imageBytes"}
+    assert b["ebookItemId"] == ""
+    assert set(b) == {"key", "itemId", "ebookItemId", "title", "author", "timed", "version", "knowledgeVersion", "sentences", "size", "images", "imageBytes"}
     assert (b["key"], b["itemId"], b["timed"], b["knowledgeVersion"], b["sentences"], b["images"]) == ("story", "story", False, "", 205, 0)
     status, text = http("GET", "/v1/books/story/text", token="reader-token")
     assert text["format"] == 1 and text["version"] == b["version"] and len(text["chapters"]) == 5
@@ -80,6 +81,8 @@ def test_a_pair_needs_both_items(app, folder, abs_server, http):
     abs_server.hidden["reader-token"] = {"txt"}
     assert http("GET", "/v1/books/aud/text", token="reader-token")[0] == 404
     assert http("GET", "/v1/books/aud/text", token="admin-token")[0] == 200
+    row = http("GET", "/v1/books", token="admin-token")[1]["books"][0]
+    assert (row["itemId"], row["ebookItemId"]) == ("aud", "txt")
 
 
 def test_a_yes_is_remembered_for_ten_minutes(app, abs_server):

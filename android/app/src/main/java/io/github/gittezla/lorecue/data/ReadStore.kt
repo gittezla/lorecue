@@ -46,6 +46,7 @@ object ReadJson {
             images = o.optInt("images"),
             imageBytes = o.optLong("imageBytes"),
             knowledge = o.text("knowledgeVersion"),
+            ebookItemId = o.text("ebookItemId"),
         )
     }.filter { BackupJson.KEY.matches(it.key) }
 
@@ -212,8 +213,9 @@ class ReadStore(
 
     fun entry(key: String): ReadEntry? = entries[key]
 
-    /** The text that belongs to an Audiobookshelf item, null if the Lorecue server has none. */
-    fun entryForItem(itemId: String): ReadEntry? = if (itemId.isEmpty()) null else entries.values.firstOrNull { it.itemId == itemId }
+    /** The text that belongs to an Audiobookshelf item, audiobook or e-book. Null if the Lorecue server has none. */
+    fun entryForItem(itemId: String): ReadEntry? =
+        if (itemId.isEmpty()) null else entries.values.run { firstOrNull { it.itemId == itemId } ?: firstOrNull { it.ebookItemId == itemId } }
 
     fun cached(key: String): Boolean = file(key).length() > 0
 
