@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The whole palette. Greys with one muted green, the dark theme in values-night. -->
+<resources>
+    <color name="ground">#FFFFFF</color>
+    <color name="surface">#F3F5F4</color>
+    <color name="surface_high">#E8ECEA</color>
+    <color name="ink">#1A1D1C</color>
+    <color name="ink_muted">#5A6361</color>
+    <color name="line">#DCE1DF</color>
+    <color name="control_line">#7C8683</color>
+    <color name="accent">#1F6660</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="accent_soft">#DDEBE8</color>
+    <color name="page_mark">#D9E9E5</color>
+    <color name="danger">#A8322A</color>
+    <color name="icon_ground">#1F6660</color>
+</resources>

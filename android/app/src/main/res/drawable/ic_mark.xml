@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's mark for the setup screen, the same drawing as the launcher icon -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp"
+    android:height="36dp"
+    android:viewportWidth="36"
+    android:viewportHeight="36">
+    <path
+        android:pathData="M7,2h22a4,4 0 0,1 4,4v24a4,4 0 0,1 -4,4h-22a4,4 0 0,1 -4,-4v-24a4,4 0 0,1 4,-4z"
+        android:fillColor="@color/accent" />
+    <path
+        android:pathData="M10,10.5h16M10,25.5h10"
+        android:strokeWidth="2.4"
+        android:strokeAlpha="0.55"
+        android:strokeColor="@color/on_accent"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M10,18h16"
+        android:strokeWidth="4.4"
+        android:strokeColor="@color/on_accent"
+        android:strokeLineCap="round" />
+</vector>

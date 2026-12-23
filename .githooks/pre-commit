@@ -1,0 +1,5 @@
+#!/bin/sh
+PY=$(command -v python3 || command -v python)  # python3 on Linux/macOS, python on Windows
+# Blocks commits that contain private data. Enable once per clone:
+#   git config core.hooksPath .githooks
+exec "$PY" scripts/check_private_data.py --staged --require-terms

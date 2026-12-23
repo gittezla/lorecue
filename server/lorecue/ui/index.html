@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Lorecue</title>
+<link rel="stylesheet" href="/setup/style.css">
+<script src="/setup/app.js" defer></script>
+</head>
+<body>
+<noscript><p class="wrap">This page needs JavaScript.</p></noscript>
+
+<main id="login" class="login" hidden>
+  <h1>Lorecue</h1>
+  <p class="muted">Sign in with an admin account of your Audiobookshelf server.</p>
+  <form id="login-form">
+    <div id="with-password">
+      <label for="login-name">Name</label>
+      <input id="login-name" autocomplete="username" autocapitalize="none" spellcheck="false">
+      <label for="login-password">Password</label>
+      <input id="login-password" type="password" autocomplete="current-password">
+    </div>
+    <div id="with-key" hidden>
+      <label for="login-key">Audiobookshelf API key of an admin</label>
+      <input id="login-key" type="password" autocomplete="off">
+    </div>
+    <p id="login-error" class="error" role="alert"></p>
+    <button class="primary" type="submit">Sign in</button>
+    <button id="login-switch" class="link" type="button">Use an API key instead</button>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <div class="wrap bar">
+      <strong>Lorecue</strong>
+      <nav aria-label="Sections">
+        <button data-tab="books" type="button">Books</button>
+        <button data-tab="ai" type="button">AI</button>
+        <button data-tab="connection" type="button">Connection</button>
+      </nav>
+      <button id="logout" class="link" type="button">Sign out</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <section id="tab-books" hidden>
+      <h1>Books</h1>
+      <div class="line">
+        <p id="transcriber-line"></p>
+        <button id="pause" type="button"></button>
+      </div>
+      <progress id="transcriber-progress" max="100" hidden></progress>
+      <label class="check"><input id="transcribe-all" type="checkbox"> Transcribe every audiobook that has an EPUB</label>
+      <div class="filters">
+        <input id="search" type="search" placeholder="Search title or author" aria-label="Search title or author">
+        <select id="show" aria-label="Which books">
+          <option value="all">All books</option>
+          <option value="timed">Ready to read along</option>
+          <option value="open">Not transcribed yet</option>
+          <option value="known">With knowledge</option>
+          <option value="problem">With a problem</option>
+        </select>
+        <span id="count" class="muted"></span>
+      </div>
+      <table>
+        <thead><tr><th>Book</th><th>Read along</th><th>Knowledge</th><th><span class="hidden">Details</span></th></tr></thead>
+        <tbody id="book-list"></tbody>
+      </table>
+      <p id="no-books" class="muted" hidden></p>
+      <button id="more" type="button" hidden>Show more</button>
+      <details id="alone-box" hidden>
+        <summary id="alone-title"></summary>
+        <p class="muted">These audiobooks have no EPUB in the same Audiobookshelf item, and none was found that fits without doubt. You can choose one here.</p>
+        <table>
+          <thead><tr><th>Audiobook</th><th>E-book</th></tr></thead>
+          <tbody id="alone-list"></tbody>
+        </table>
+      </details>
+    </section>
+
+    <section id="tab-ai" hidden>
+      <h1>AI</h1>
+      <p class="muted">Reading along works without any of this. An API key is needed for questions, and it is one of two ways to get summaries, characters and places. The other way is Claude Code with the Lorecue plugin.</p>
+      <h2>Provider</h2>
+      <div class="fields">
+        <label for="provider">Provider</label>
+        <select id="provider"></select>
+        <label for="custom-url" class="custom-only">Address</label>
+        <input id="custom-url" class="custom-only" placeholder="http://192.0.2.10:8000/v1" spellcheck="false">
+        <label for="ai-key">API key</label>
+        <div class="with-button"><input id="ai-key" type="password" autocomplete="off"><button id="save-ai-key" type="button">Save key</button></div>
+        <label for="model-read">Model for reading books</label>
+        <input id="model-read" list="models" spellcheck="false">
+        <label for="model-ask">Model for questions</label>
+        <input id="model-ask" list="models" spellcheck="false">
+        <label for="effort">Reasoning effort</label>
+        <select id="effort">
+          <option value="">Default of the model</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+        </select>
+        <label for="language">Language of summaries</label>
+        <input id="language" maxlength="3" placeholder="Language of the book, or a code such as en" spellcheck="false">
+        <label for="context">Longest conversation in tokens</label>
+        <input id="context" type="number" min="30000" max="900000" step="1000">
+      </div>
+      <datalist id="models"></datalist>
+      <p><button id="save-ai" class="primary" type="button">Save</button> <button id="load-models" type="button">Load list of models</button></p>
+
+      <h2>Questions in the app</h2>
+      <label class="check"><input id="ask-enabled" type="checkbox"> Users may ask questions about their books</label>
+      <div class="fields">
+        <label for="ask-usd">Daily limit in US dollars</label>
+        <input id="ask-usd" type="number" min="0" max="1000" step="0.1">
+        <label for="ask-tokens">Daily limit in tokens, for models without a known price</label>
+        <input id="ask-tokens" type="number" min="0" step="100000">
+      </div>
+      <p id="ask-today" class="muted"></p>
+      <p><button id="save-ask" class="primary" type="button">Save</button></p>
+
+      <h2>Books being read</h2>
+      <div id="job-list"></div>
+
+      <h2>Claude Code</h2>
+      <p class="muted">The Lorecue plugin for Claude Code reads books with your own Claude plan and sends the result here. It asks for the address of this server and for this import token. The token gives access to the texts of all books, so treat it like a password.</p>
+      <div class="with-button"><input id="token" type="password" readonly aria-label="Import token"><button id="show-token" type="button">Show</button><button id="new-token" type="button">Make a new one</button></div>
+    </section>
+
+    <section id="tab-connection" hidden>
+      <h1>Connection</h1>
+      <dl id="facts"></dl>
+      <h2>Audiobookshelf API key</h2>
+      <p class="muted">Lorecue uses it to look for books. Create it in Audiobookshelf under Settings, API Keys, for a user who can see all libraries you want to use. Lorecue only reads with it.</p>
+      <div class="with-button"><input id="abs-key" type="password" autocomplete="off" aria-label="Audiobookshelf API key"><button id="save-abs-key" class="primary" type="button">Save key</button></div>
+      <p id="abs-key-state" class="muted"></p>
+      <h2>Library</h2>
+      <p id="scan-line"></p>
+      <p><button id="scan" type="button">Scan now</button></p>
+    </section>
+  </main>
+</div>
+
+<dialog id="book" aria-labelledby="book-title">
+  <div class="line"><h2 id="book-title"></h2><button id="book-close" class="link" type="button">Close</button></div>
+  <p id="book-author" class="muted"></p>
+  <p id="book-problem" class="error"></p>
+  <h3>Read along</h3>
+  <p id="book-transcript"></p>
+  <p id="book-transcript-buttons" class="buttons"></p>
+  <h3>Knowledge</h3>
+  <p id="book-knowledge"></p>
+  <p id="book-estimate" class="muted"></p>
+  <div id="book-budget" class="with-button" hidden><label for="budget" id="budget-label"></label><input id="budget" type="number" min="0"><button id="start-job" class="primary" type="button">Start reading</button></div>
+  <p id="book-knowledge-buttons" class="buttons"></p>
+  <div id="book-pair" hidden>
+    <h3>E-book</h3>
+    <p id="book-pair-line"></p>
+    <p class="buttons"><button id="unpair" type="button">This is the wrong e-book</button></p>
+  </div>
+  <p id="book-error" class="error" role="alert"></p>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,279 @@
+package io.github.gittezla.lorecue.download
+
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.system.ErrnoException
+import android.system.OsConstants
+import androidx.core.app.NotificationCompat
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import io.github.gittezla.lorecue.R
+import io.github.gittezla.lorecue.Lorecue
+import io.github.gittezla.lorecue.core.ApiException
+import io.github.gittezla.lorecue.core.AuthException
+import io.github.gittezla.lorecue.core.Book
+import io.github.gittezla.lorecue.core.Track
+import io.github.gittezla.lorecue.data.FileRow
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.TimeUnit
+
+/** Audiobooks for listening offline. The files are in the private storage of the app. */
+class Downloads(private val lorecue: Lorecue) {
+    enum class State { NONE, PARTIAL, RUNNING, DONE }
+
+    data class Info(val state: State, val done: Long, val total: Long) {
+        val percent get() = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
+    }
+
+    private val dir = File(lorecue.app.filesDir, "audio")
+    internal val running: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val listeners = CopyOnWriteArraySet<(String) -> Unit>()
+
+    /** Why the download of a book last stopped, if the user has to do something about it. */
+    private val problems = ConcurrentHashMap<String, String>()
+
+    fun problem(itemId: String): String? = problems[itemId]
+
+    internal fun failed(itemId: String, message: String) {
+        problems[itemId] = message
+        lorecue.log("Download stopped. $message")
+    }
+
+    /** Free space where the books are. Android clears nothing for the app, so only what is really free counts. */
+    @SuppressLint("UsableSpace")
+    internal fun usable(): Long = lorecue.app.filesDir.usableSpace
+
+    fun addListener(l: (String) -> Unit) = listeners.add(l)
+    fun removeListener(l: (String) -> Unit) = listeners.remove(l)
+    internal fun changed(itemId: String) = lorecue.main.post { listeners.forEach { it(itemId) } }
+
+    internal fun target(itemId: String, track: Track) = File(File(dir, itemId), "%03d_%s%s".format(track.index, track.ino, track.ext))
+
+    fun info(book: Book): Info {
+        val rows = lorecue.db.files(book.id)
+        val total = book.tracks.sumOf { it.size }.takeIf { it > 0 } ?: rows.sumOf { it.size }
+        val done = rows.sumOf { it.done }
+        val state = when {
+            book.tracks.isNotEmpty() && rows.count { it.complete } == book.tracks.size -> State.DONE
+            book.id in running -> State.RUNNING
+            rows.isNotEmpty() -> State.PARTIAL
+            else -> State.NONE
+        }
+        return Info(state, done, total)
+    }
+
+    /** Books of which something is on the phone. */
+    fun downloadedIds(): Set<String> = lorecue.db.allFiles().map { it.itemId }.toSet()
+
+    /** The complete file of a track, or null. */
+    fun localFile(itemId: String, ino: String): File? =
+        lorecue.db.files(itemId).firstOrNull { it.ino == ino && it.complete }?.let { File(it.path) }?.takeIf { it.exists() }
+
+    fun start(book: Book) {
+        problems -= book.id
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setInputData(Data.Builder().putString("itemId", book.id).build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_S, TimeUnit.SECONDS)
+            .addTag(TAG)
+            .build()
+        // Work that waits for another try after failures gives way to the new one
+        val policy = if (book.id in running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+        WorkManager.getInstance(lorecue.app).enqueueUniqueWork(workName(book.id), policy, request)
+        running += book.id
+        changed(book.id)
+    }
+
+    /**
+     * Deletes files that no longer belong to the tracks of the book. The server replaced the file, and the old one
+     * would count as downloaded but never play. Another size means the same: when embedding metadata the server
+     * writes new content into the old file.
+     */
+    internal fun dropForeign(book: Book) {
+        if (!book.hasDetail) return
+        val sizes = book.tracks.associate { it.ino to it.size }
+        val foreign = lorecue.db.files(book.id).filter { row -> sizes[row.ino].let { it == null || replaced(row, it) } }
+        if (foreign.isEmpty()) return
+        foreign.forEach {
+            File(it.path).delete()
+            lorecue.db.deleteFile(book.id, it.ino)
+        }
+        changed(book.id)
+    }
+
+    /** Cancels the download and deletes everything downloaded for this book. */
+    fun delete(itemId: String) {
+        val cancelled = WorkManager.getInstance(lorecue.app).cancelUniqueWork(workName(itemId))
+        running -= itemId
+        problems -= itemId
+        lorecue.io.execute {
+            // Only once the work knows it is cancelled will it add no more rows
+            runCatching { cancelled.result.get(5, TimeUnit.SECONDS) }
+            lorecue.db.deleteFiles(itemId)
+            File(dir, itemId).deleteRecursively()
+            changed(itemId)
+        }
+    }
+
+    fun deleteAll() {
+        runCatching { WorkManager.getInstance(lorecue.app).cancelAllWorkByTag(TAG) }
+        running.clear()
+        problems.clear()
+        dir.deleteRecursively()
+    }
+
+    fun usedBytes(): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    private fun workName(itemId: String) = "download-$itemId"
+
+    companion object {
+        const val TAG = "download"
+        private const val RETRY_S = 30L
+    }
+}
+
+/** Downloads the files of a book one after the other and resumes where it was interrupted. */
+class DownloadWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+
+    override fun doWork(): Result {
+        val lorecue = Lorecue.get(applicationContext)
+        val itemId = inputData.getString("itemId") ?: return Result.failure()
+        val downloads = lorecue.downloads
+        downloads.running += itemId
+        try {
+            val book = lorecue.db.book(itemId)?.takeIf { it.hasDetail } ?: lorecue.refreshBook(itemId)
+            runCatching { lorecue.covers.fetch(itemId) }
+            runCatching { setForegroundAsync(foreground(book.title, 0)).get() }
+            val have = lorecue.db.files(itemId).filterNot { row -> book.tracks.any { it.ino == row.ino && replaced(row, it.size) } }.sumOf { it.done }
+            if (!enoughSpace(book.tracks.sumOf { it.size } - have, downloads.usable())) {
+                downloads.failed(itemId, applicationContext.getString(R.string.download_no_space))
+                return Result.failure()
+            }
+            val total = book.tracks.sumOf { it.size }.coerceAtLeast(1)
+            var before = 0L
+            for (track in book.tracks) {
+                if (isStopped) return Result.failure()
+                fetch(lorecue, book, track) { doneInTrack ->
+                    val percent = ((before + doneInTrack) * 100 / total).toInt().coerceIn(0, 100)
+                    runCatching { setForegroundAsync(foreground(book.title, percent)) }
+                    downloads.changed(itemId)
+                }
+                before += track.size
+            }
+            lorecue.log("Downloaded ${book.title}")
+            return Result.success()
+        } catch (e: AuthException) {
+            lorecue.log("The download waits for a new sign-in")
+            return Result.failure()
+        } catch (e: ApiException) {
+            // The server is overloaded or restarting: go on later by itself, as without a connection
+            if (retryLater(e.code) && !isStopped) return Result.retry()
+            lorecue.log("Download failed with ${e.message}")
+            return Result.failure()
+        } catch (e: IOException) {
+            if (!isStopped && (e.cause as? ErrnoException)?.errno == OsConstants.ENOSPC) {
+                downloads.failed(itemId, applicationContext.getString(R.string.download_no_space))
+                return Result.failure()
+            }
+            // The network is gone. WorkManager tries again after a while
+            return if (isStopped) Result.failure() else Result.retry()
+        } finally {
+            downloads.running -= itemId
+            downloads.changed(itemId)
+        }
+    }
+
+    private fun fetch(lorecue: Lorecue, book: Book, track: Track, progress: (Long) -> Unit) {
+        val file = lorecue.downloads.target(book.id, track)
+        val row = lorecue.db.files(book.id).firstOrNull { it.ino == track.ino }
+        if (row?.complete == true && file.exists()) return
+        file.parentFile?.mkdirs()
+        var have = if (file.exists()) file.length() else 0L
+        // The server changed the file since the interruption, the old beginning does not fit the new rest
+        if ((row != null && replaced(row, track.size)) || (track.size > 0 && have > track.size)) have = 0
+        val builder = Request.Builder().url(lorecue.api.fileUrl(book.id, track.ino))
+        if (have > 0) builder.header("Range", "bytes=$have-")
+        lorecue.api.media.newCall(builder.build()).execute().use { response ->
+            if (response.code == 416 && track.size > 0 && have == track.size) {
+                // The file was complete already
+                lorecue.db.saveFile(FileRow(book.id, track.ino, track.index, have, have, true, file.path))
+                return
+            }
+            if (!response.isSuccessful) throw ApiException(response.code, "status ${response.code} for file ${track.index + 1}")
+            if (response.code != 206) have = 0
+            val expected = if (track.size > 0) track.size else have + response.body.contentLength().coerceAtLeast(0)
+            RandomAccessFile(file, "rw").use { out ->
+                out.setLength(have)
+                out.seek(have)
+                val buffer = ByteArray(256 * 1024)
+                var lastNote = 0L
+                response.body.byteStream().use { input ->
+                    while (true) {
+                        if (isStopped) throw IOException("cancelled")
+                        val n = input.read(buffer)
+                        // Cancelled and deleted while waiting for data: no row for a file that no longer exists
+                        if (isStopped) throw IOException("cancelled")
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        have += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastNote > 1000) {
+                            lastNote = now
+                            lorecue.db.saveFile(FileRow(book.id, track.ino, track.index, expected, have, false, file.path))
+                            progress(have)
+                        }
+                    }
+                }
+            }
+            if (expected > 0 && have != expected) throw IOException("incomplete file ($have of $expected bytes)")
+            lorecue.db.saveFile(FileRow(book.id, track.ino, track.index, have, have, true, file.path))
+            progress(have)
+        }
+    }
+
+    private fun foreground(title: String, percent: Int): ForegroundInfo {
+        val nm = applicationContext.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, applicationContext.getString(R.string.channel_downloads), NotificationManager.IMPORTANCE_LOW))
+        val n = NotificationCompat.Builder(applicationContext, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(applicationContext.getString(R.string.download_running))
+            .setContentText(title)
+            .setProgress(100, percent, false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ForegroundInfo(id.hashCode(), n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else ForegroundInfo(id.hashCode(), n)
+    }
+
+    private companion object {
+        const val CHANNEL = "downloads"
+    }
+}
+
+/** Is another try worth it? Yes for server errors and "too many requests", not for a clear no such as 404. */
+internal fun retryLater(code: Int): Boolean = code == 429 || code in 500..599
+
+/** Does [needed] still fit? Some space stays free, otherwise the app could not store the position any more. */
+internal fun enoughSpace(needed: Long, usable: Long): Boolean = needed <= 0 || usable - needed >= SPACE_RESERVE
+
+private const val SPACE_RESERVE = 500L * 1024 * 1024
+
+/** Does the downloaded file belong to another version? [size] is what the server says, 0 if it does not say. */
+internal fun replaced(row: FileRow, size: Long): Boolean = size > 0 && row.size > 0 && row.size != size

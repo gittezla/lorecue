@@ -1,0 +1,447 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain sentences. No colons, dashes or emoji, so labels and values go into separate views. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">Lorecue</string>
+    <string name="audiobookshelf" translatable="false">Audiobookshelf</string>
+
+    <!-- General -->
+    <string name="back">Back</string>
+    <string name="ok">OK</string>
+    <string name="done">Done</string>
+    <string name="undo">Undo</string>
+    <string name="cancel">Cancel</string>
+    <string name="keep">Keep</string>
+    <string name="remove">Remove</string>
+    <string name="more">More</string>
+    <string name="clear">Clear</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="chosen">Selected</string>
+    <string name="off">Off</string>
+    <string name="loading">Loading</string>
+    <string name="search">Search</string>
+    <string name="settings">Settings</string>
+    <string name="not_encrypted">This connection is not encrypted. Anyone on the same network could read your password and what you read. That is usually fine at home, but not on the internet.</string>
+    <string name="not_encrypted_short">not encrypted</string>
+
+    <!-- Connection problems -->
+    <string name="server_bad_address">That does not look like an address.</string>
+    <string name="server_unknown_host">There is no server with that name. Check the spelling, and whether your phone is on the right network.</string>
+    <string name="server_refused">The computer answers, but nothing is running on that port. Check the port number.</string>
+    <string name="server_timeout">The server does not answer. Check whether it is running and your phone is on the same network or VPN.</string>
+    <string name="server_certificate">Android does not trust the certificate of this server. Use a valid certificate, or type the address with http:// inside your own network.</string>
+    <string name="server_not_encrypted">This server only offers http. Type the address with http:// if you want to use it like that.</string>
+    <string name="server_other_service">Something answers there, but it is not %1$s. Check the address and port.</string>
+    <string name="server_failed">The server answered with an error. Try again in a moment.</string>
+
+    <!-- Sign in -->
+    <string name="sign_in">Sign in</string>
+    <string name="sign_in_intro">Listen to and read the books on your Audiobookshelf server.</string>
+    <string name="sign_in_needs">You need a running Audiobookshelf server and an account on it. Lorecue has no books of its own.</string>
+    <string name="sign_in_address">Server address</string>
+    <string name="sign_in_address_example">For example books.example.com or 192.0.2.10:13378</string>
+    <string name="sign_in_user">User name</string>
+    <string name="sign_in_password">Password</string>
+    <string name="sign_in_privacy">Your password goes to this server only and is not stored on the phone.</string>
+    <string name="sign_in_incomplete">Fill in the address, user name and password.</string>
+    <string name="sign_in_running">Signing in</string>
+    <string name="sign_in_confirm_plain">This server has no encryption. Tap Sign in again to connect anyway.</string>
+    <string name="sign_in_wrong">Wrong user name or password.</string>
+    <string name="sign_in_too_often">Too many attempts. Wait a few minutes and try again.</string>
+    <string name="sign_in_old_server">This Audiobookshelf version is too old. Lorecue needs version 2.26 or newer.</string>
+    <string name="sign_in_refused">The server did not accept the sign in.</string>
+    <string name="other_account_title">Switch to another account?</string>
+    <string name="other_account_text">Some listening positions of the previous account have not reached the server yet. They are deleted if you go on.</string>
+    <string name="other_account_go">Switch</string>
+    <string name="other_account_cancelled">You are still signed out. Sign in with the previous account to send its positions.</string>
+
+    <!-- Lorecue server -->
+    <string name="lorecue_server_name">a Lorecue server</string>
+    <string name="lore_server">Lorecue server</string>
+    <string name="lore_server_title">Add a Lorecue server</string>
+    <string name="lore_server_intro">A Lorecue server lets the text follow the narration. It also gives you chapter summaries and characters up to the point you have reached.</string>
+    <string name="lore_server_optional">You do not need it to listen. You can add it later in the settings.</string>
+    <string name="lore_server_address">Lorecue server address</string>
+    <string name="lore_server_example">For example lorecue.example.com or 192.0.2.10:8674</string>
+    <string name="lore_server_add">Add server</string>
+    <string name="lore_server_skip">Skip for now</string>
+    <string name="lore_server_account">It uses your Audiobookshelf account, so there is nothing else to sign in to.</string>
+    <string name="lore_server_checking">Checking the server</string>
+    <string name="lore_server_confirm_plain">This server has no encryption. Tap Add server again to use it anyway.</string>
+    <string name="lore_server_added">Lorecue server added</string>
+    <string name="lore_server_set_up">Set up a Lorecue server</string>
+    <string name="lore_server_can_ask">Text, book knowledge and questions</string>
+    <string name="lore_server_cannot_ask">Text and book knowledge. Questions need an AI key on the server.</string>
+    <string name="lore_server_remove">Remove the Lorecue server</string>
+    <string name="lore_server_remove_title">Remove the Lorecue server?</string>
+    <string name="lore_server_remove_text">Texts that are already on this phone stay readable. Bookmarks and reading positions are no longer backed up.</string>
+
+    <!-- Library -->
+    <string name="library">Library</string>
+    <string name="library_switch">Library %1$s, tap to change</string>
+    <string name="library_loading">Loading your library</string>
+    <string name="library_empty">There are no books in this library yet.</string>
+    <string name="continue_title">Continue</string>
+    <string name="continue_listening">Continue listening</string>
+    <string name="all_books">All books</string>
+    <string name="series">Series</string>
+    <string name="authors">Authors</string>
+    <string name="downloaded">Downloaded</string>
+    <string name="audiobook">Audiobook</string>
+    <string name="ebook">E-book</string>
+    <string name="finished">Finished</string>
+    <string name="filter_all">All</string>
+    <string name="filter_audiobooks">Audiobooks</string>
+    <string name="filter_ebooks">E-books</string>
+    <string name="filter_on_phone">On this phone</string>
+    <string name="filter_nothing">No books match this filter.</string>
+    <string name="sort_title">Title</string>
+    <string name="sort_author">Author</string>
+    <string name="sort_recent">Last used</string>
+    <string name="sort_added">Newest</string>
+    <string name="sort_by">Sorted by %1$s, tap to change</string>
+    <string name="search_library">Title, author, series or narrator</string>
+    <string name="search_nothing">Nothing found.</string>
+    <string name="percent_read">%1$d%% read</string>
+    <string name="percent_done">%1$d%% done</string>
+    <string name="time_left">%1$s left</string>
+    <plurals name="books">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
+
+    <!-- Book -->
+    <string name="listen">Listen</string>
+    <string name="listen_on">Continue listening</string>
+    <string name="listen_again">Listen again</string>
+    <string name="listen_and_read">Listen and read</string>
+    <string name="read">Read</string>
+    <string name="read_on">Continue reading</string>
+    <string name="read_by">Read by %1$s</string>
+    <string name="mark_finished">Mark as finished</string>
+    <string name="mark_unfinished">Mark as not finished</string>
+    <string name="marked_finished">Marked as finished</string>
+    <string name="marked_finished_from">Marked as finished. You were at %1$s.</string>
+    <string name="marked_unfinished">Marked as not finished</string>
+    <string name="text_failed">The text could not be loaded. Check the connection and try again.</string>
+    <string name="text_missing">Your Lorecue server has no text for this book yet.</string>
+    <string name="text_needs_server">To read along you need a Lorecue server.</string>
+    <string name="text_without_times">You can read this book, but the text does not follow the narration yet.</string>
+    <string name="text_remove">Remove the text from this phone</string>
+    <string name="text_removed">Text removed from this phone</string>
+    <string name="start_where">Where do you want to start?</string>
+    <string name="start_read">Where you stopped reading, %1$s</string>
+    <string name="start_heard">Where you stopped listening, %1$s</string>
+    <string name="download">Download</string>
+    <string name="download_hint">Listen without a connection</string>
+    <string name="download_hint_size">%1$s, for listening without a connection</string>
+    <string name="download_done">Downloaded</string>
+    <string name="download_running">Downloading</string>
+    <string name="download_continue">Continue the download</string>
+    <string name="download_progress">%1$d%%</string>
+    <string name="download_no_space">There is not enough free space on this phone.</string>
+    <string name="download_cancel_title">Stop the download?</string>
+    <string name="download_remove_title">Remove the download?</string>
+    <string name="download_remove_text">The files are deleted from this phone. The book stays on your server and your position is kept.</string>
+    <string name="about_this_book">About this book</string>
+    <string name="spoiler_note">Only what you have read or heard so far. Later chapters stay hidden.</string>
+    <string name="no_knowledge">There is no book knowledge for this book yet.</string>
+    <string name="no_knowledge_ask">There are no summaries for this book yet, but you can ask about what you have read.</string>
+    <string name="story_so_far">Story so far</string>
+    <string name="characters">Characters</string>
+    <string name="places_and_terms">Places and terms</string>
+    <string name="ask">Ask about the book</string>
+    <string name="ask_short">Ask</string>
+    <string name="where_was_i">Where was I?</string>
+    <string name="chapters">Chapters</string>
+    <string name="chapters_none">This audiobook has no chapters.</string>
+    <string name="chapter_number">Chapter %1$d</string>
+    <string name="you_are_here">You are here</string>
+
+    <!-- Position history -->
+    <string name="position_history">Position history</string>
+    <string name="position_history_hint">Where you were before. Tap an entry to go back to it.</string>
+    <string name="position_history_empty">No positions yet.</string>
+    <string name="history_from">from %1$s</string>
+    <string name="history_moved">Moved to %1$s</string>
+    <string name="note_paused">Paused</string>
+    <string name="note_seek">Skipped</string>
+    <string name="note_chapter">Chapter chosen</string>
+    <string name="note_from_text">Started from the text</string>
+    <string name="note_from_history">Started from the history</string>
+    <string name="note_from_server">Taken from the server</string>
+    <string name="note_server_not_used">Position of the server, not used</string>
+    <string name="note_undo">Undone</string>
+    <string name="note_marked_finished">Marked as finished</string>
+    <string name="note_restarted">Started again</string>
+
+    <!-- Player -->
+    <string name="playback">Playback</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="chapter_back">Previous chapter</string>
+    <string name="chapter_next">Next chapter</string>
+    <string name="position_in_chapter">Position in the chapter</string>
+    <string name="time_left_in_book">%1$s left in the book</string>
+    <string name="time_left_in_chapter">%1$s left in the chapter</string>
+    <string name="speed_value">Speed %1$s</string>
+    <string name="read_along">Read along</string>
+    <string name="listen_from_reading">Listen from where you stopped reading, %1$s</string>
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="sleep_chapter">End of chapter</string>
+    <string name="sleep_at_chapter_end">Until the chapter ends</string>
+    <string name="sleep_needs_playback">Start playback first, then set the sleep timer.</string>
+    <string name="play_sign_in">Playback stopped because you are signed out.</string>
+    <string name="play_unreachable">The server cannot be reached. Downloaded books still play.</string>
+    <string name="play_stopped">Playback stopped (%1$s).</string>
+    <string name="play_not_saved">Your position could not be saved on this phone. Check the free space.</string>
+    <string name="play_load_failed">The book could not be loaded. Check the connection and try again.</string>
+    <string name="play_first_time">The first time, this book needs a connection to your server.</string>
+    <plurals name="minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <plurals name="seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
+    <plurals name="skip_back">
+        <item quantity="one">Back %1$d second</item>
+        <item quantity="other">Back %1$d seconds</item>
+    </plurals>
+    <plurals name="skip_forward">
+        <item quantity="one">Forward %1$d second</item>
+        <item quantity="other">Forward %1$d seconds</item>
+    </plurals>
+
+    <!-- Reader -->
+    <string name="position_in_book">Position in the book</string>
+    <string name="listen_from_here">Listen from here</string>
+    <string name="go_to_audio">Back to audio</string>
+    <string name="following">Following the narration</string>
+    <string name="at_audio">Stopped at %1$s</string>
+    <string name="page_of">Page %1$d of %2$d</string>
+    <string name="page_number">Page %1$d</string>
+    <string name="back_to_page">Back to page %1$d</string>
+    <string name="last_page_of_chapter">Last page of the chapter</string>
+    <plurals name="pages_left_in_chapter">
+        <item quantity="one">%1$d page left in the chapter</item>
+        <item quantity="other">%1$d pages left in the chapter</item>
+    </plurals>
+    <string name="contents">Contents</string>
+    <string name="contents_none">This text has no chapters.</string>
+    <string name="bookmarks">Bookmarks</string>
+    <string name="bookmarks_none">No bookmarks yet. Hold a sentence or use the bookmark button to set one.</string>
+    <string name="bookmark_set">Set a bookmark</string>
+    <string name="bookmark_remove">Remove the bookmark</string>
+    <string name="bookmark_is_set">Bookmark set</string>
+    <string name="bookmark_is_removed">Bookmark removed</string>
+    <string name="search_text">Search in the text</string>
+    <string name="search_text_hint">Searches the part you have read. Type at least two letters.</string>
+    <string name="search_text_nothing">Nothing found in the part you have read.</string>
+    <string name="search_text_many" tools:ignore="PluralsCandidate">The first %1$d places</string>
+    <plurals name="search_text_hits">
+        <item quantity="one">%1$d place</item>
+        <item quantity="other">%1$d places</item>
+    </plurals>
+    <string name="look_up">Look up</string>
+    <string name="who_is">Look up %1$s</string>
+    <plurals name="earlier_in_chapter">
+        <item quantity="one">%2$s was mentioned once before in this chapter</item>
+        <item quantity="other">%2$s was mentioned %1$d times before in this chapter</item>
+    </plurals>
+    <string name="share_sentence">Share this sentence</string>
+    <string name="full_page_hint">Tap the middle of the page to show the controls.</string>
+    <string name="image_label">Image</string>
+    <string name="image_failed">The image could not be loaded.</string>
+
+    <!-- How the reader looks -->
+    <string name="look">Text and page settings</string>
+    <string name="look_tab_text">Text</string>
+    <string name="look_tab_page">Page</string>
+    <string name="look_tab_reading">Reading</string>
+    <string name="look_size">Text size</string>
+    <string name="look_font">Font</string>
+    <string name="look_weight">Weight</string>
+    <string name="weight_light">Light</string>
+    <string name="weight_regular">Regular</string>
+    <string name="weight_medium">Medium</string>
+    <string name="weight_semibold">Semibold</string>
+    <string name="weight_bold">Bold</string>
+    <string name="look_page">Page colour</string>
+    <string name="page_app">App</string>
+    <string name="page_white">White</string>
+    <string name="page_sepia">Sepia</string>
+    <string name="page_grey">Grey</string>
+    <string name="page_black">Black</string>
+    <string name="look_spacing">Line spacing</string>
+    <string name="look_margin">Margins</string>
+    <string name="look_justify">Justify the text</string>
+    <string name="look_hyphens">Hyphenate long words</string>
+    <string name="look_indent">Indent paragraphs instead of spacing them</string>
+    <string name="look_mark">Spoken sentence</string>
+    <string name="mark_fill">Highlight</string>
+    <string name="mark_colour">Coloured text</string>
+    <string name="mark_line">Underline</string>
+    <string name="mark_focus">Dim the rest</string>
+    <string name="look_progress">Progress shows</string>
+    <string name="progress_page">Page</string>
+    <string name="progress_chapter">Pages left in chapter</string>
+    <string name="progress_time_chapter">Time left in chapter</string>
+    <string name="progress_time_book">Time left in book</string>
+    <string name="progress_percent">Percent</string>
+    <string name="look_brightness">Brightness</string>
+    <string name="brightness_phone">Same as phone</string>
+    <string name="look_full_page">Hide the controls while reading</string>
+    <string name="look_clock">Show the time of day</string>
+    <string name="look_slide">Slide pages when turning</string>
+    <string name="font_add">Add a font</string>
+    <string name="font_own">Own font</string>
+    <string name="font_unreadable">The file could not be read.</string>
+    <string name="font_too_large">This file is too large for a font.</string>
+    <string name="font_no_font">This is not a font file. Choose a TTF or OTF file.</string>
+
+    <!-- Book knowledge -->
+    <string name="story">Story</string>
+    <string name="known_up_to">Up to the end of %1$s</string>
+    <string name="nothing_known_yet">Nothing to show yet. The first entries appear once you have finished the first chapter.</string>
+    <string name="nobody_known_yet">Nobody has appeared yet.</string>
+    <string name="no_topics_yet">No places or terms yet.</string>
+    <string name="last_finished_chapter">Last finished chapter</string>
+    <string name="earlier_chapters">Earlier chapters</string>
+    <string name="chapter_summary">Chapter summary</string>
+    <string name="who_was_there">Who and what was in it</string>
+    <string name="in_this_chapter">In this chapter</string>
+    <string name="cast_recent">In the last chapters</string>
+    <string name="cast_others">Earlier in the book</string>
+    <string name="cast_mentioned">Only mentioned</string>
+    <string name="also_called">Also called %1$s</string>
+    <string name="as_of_chapter">As of %1$s</string>
+    <string name="relations">Relations</string>
+    <string name="what_happened">What happened</string>
+    <string name="kind_place">Places</string>
+    <string name="kind_group">Groups</string>
+    <string name="kind_object">Objects</string>
+    <string name="kind_event">Events</string>
+    <string name="kind_concept">Terms</string>
+    <string name="recap_offer">It has been a while.</string>
+    <string name="recap_start">You are at the very beginning of this book.</string>
+    <string name="recap_passage">The last sentences before your position</string>
+
+    <!-- Questions -->
+    <string name="ask_hint">Your question</string>
+    <string name="send">Send</string>
+    <string name="ask_limit">Answers only use the book up to where you are now.</string>
+    <string name="ask_example_1">What happened in the last chapter?</string>
+    <string name="ask_example_2">Who has appeared so far?</string>
+    <string name="ask_example_3">What do we know about the place we are in?</string>
+    <string name="ask_waiting">Looking for an answer</string>
+    <string name="ask_again">Ask again</string>
+    <string name="asked_in">Asked in %1$s</string>
+    <string name="ask_failed">There was no usable answer. Try again.</string>
+    <string name="ask_offline">Your Lorecue server cannot be reached.</string>
+    <string name="ask_sign_in">You are signed out. Sign in and ask again.</string>
+    <string name="ask_renewed">The text of this book was replaced on the server. It has been loaded again, so please repeat the question.</string>
+    <string name="ask_reopen">The text of this book was replaced on the server. Close the book, open it again and repeat the question.</string>
+    <string name="ask_later">The server is busy. Try again in a moment.</string>
+    <string name="ask_clear_title">Remove all questions and answers for this book?</string>
+
+    <!-- Sync -->
+    <string name="sync_now">Sync now</string>
+    <string name="sync_never">Not synced yet</string>
+    <string name="sync_pending">Not sent to the server yet</string>
+    <string name="sync_running">Syncing</string>
+    <string name="sync_ok">Synced %1$s</string>
+    <string name="sync_waiting">Server not reachable</string>
+    <string name="sync_waiting_open">Saved on this phone, server not reachable</string>
+    <string name="sync_login">Signed out, positions stay on this phone</string>
+    <string name="sync_partial">Some positions could not be synced</string>
+    <string name="notice_signed_out">You are signed out. Your positions stay on this phone until you sign in again.</string>
+    <string name="notice_adopted">Continued at %1$s from another device. You were at %2$s here.</string>
+    <string name="notice_conflict">This phone is at %1$s, the server is at %2$s. The position of this phone was kept.</string>
+    <string name="notice_deferred">You are at %1$s on another device.</string>
+    <string name="notice_take_server">Use the server</string>
+    <string name="notice_jump_there">Go there</string>
+
+    <!-- Backup of reading positions, bookmarks and questions -->
+    <string name="backup_found">Your Lorecue server has a backup</string>
+    <string name="backup_restore">Restore</string>
+    <string name="backup_ignore">Ignore</string>
+    <string name="backup_restored">Backup restored</string>
+    <string name="backup_not_restored">The backup could not be restored.</string>
+    <string name="backup_ignore_title">Ignore the backup?</string>
+    <string name="backup_ignore_text">The next backup from this phone replaces it.</string>
+    <string name="backup_now">Back up now</string>
+    <string name="backup_last">Reading positions, bookmarks and questions, last saved %1$s</string>
+    <string name="backup_none">Reading positions, bookmarks and questions</string>
+    <string name="backup_saved">Backup saved</string>
+    <string name="backup_unchanged">The backup is already up to date.</string>
+    <string name="backup_empty">There is nothing to back up yet.</string>
+    <string name="backup_answer_first">First decide in the library what to do with the backup that was found.</string>
+    <string name="backup_offline">Your Lorecue server cannot be reached.</string>
+    <string name="backup_too_large">The backup is too large for the server.</string>
+    <string name="backup_failed">The backup could not be saved.</string>
+    <plurals name="backup_positions">
+        <item quantity="one">%1$d reading position</item>
+        <item quantity="other">%1$d reading positions</item>
+    </plurals>
+    <plurals name="backup_bookmarks">
+        <item quantity="one">%1$d bookmark</item>
+        <item quantity="other">%1$d bookmarks</item>
+    </plurals>
+    <plurals name="backup_questions">
+        <item quantity="one">%1$d question</item>
+        <item quantity="other">%1$d questions</item>
+    </plurals>
+
+    <!-- Statistics -->
+    <string name="statistics">Listening statistics</string>
+    <string name="stats_today">Today</string>
+    <string name="stats_week">Last 7 days</string>
+    <string name="stats_month">This month</string>
+    <string name="stats_total">In total</string>
+    <string name="stats_days">Last 14 days</string>
+    <string name="stats_months">By month</string>
+    <string name="stats_empty">Nothing yet</string>
+    <string name="stats_source">Includes other devices as of %1$s.</string>
+    <string name="stats_source_phone">Only counts this phone until the server can be reached.</string>
+    <plurals name="stats_days_heard">
+        <item quantity="one">on %1$d day</item>
+        <item quantity="other">on %1$d days</item>
+    </plurals>
+
+    <!-- Settings -->
+    <string name="signed_out">Signed out</string>
+    <string name="sign_out">Sign out</string>
+    <string name="sign_out_title">Sign out?</string>
+    <string name="sign_out_text">This removes downloads, texts, positions, bookmarks and questions from this phone. Your server keeps the books and the listening positions.</string>
+    <string name="sign_out_reading">Your reading positions, bookmarks and questions are not backed up and will be lost.</string>
+    <plurals name="sign_out_pending">
+        <item quantity="one">%1$d listening position has not reached the server yet and will be lost.</item>
+        <item quantity="other">%1$d listening positions have not reached the server yet and will be lost.</item>
+    </plurals>
+    <string name="appearance">Appearance</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">Same as phone</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="skip_back_by">Skip back</string>
+    <string name="skip_forward_by">Skip forward</string>
+    <string name="storage">Storage</string>
+    <string name="storage_used">Used on this phone</string>
+    <string name="storage_hint">Downloads and book texts</string>
+    <string name="storage_clear">Remove all downloads and texts</string>
+    <string name="storage_clear_title">Remove all downloads and texts?</string>
+    <string name="storage_clear_text">Your positions and bookmarks are kept, and everything can be loaded again from your servers.</string>
+    <string name="about">About</string>
+    <string name="about_text">Free and open source</string>
+    <string name="licences">Licences</string>
+    <string name="licence_app">Lorecue is released under the MIT License. It uses these libraries and fonts.</string>
+    <string name="licence_texts">Licence texts</string>
+    <string name="log">Sync log</string>
+    <string name="log_hint">What was sent and received, for finding problems</string>
+    <string name="log_empty">Nothing logged yet.</string>
+
+    <!-- Notifications -->
+    <string name="channel_downloads">Downloads</string>
+    <string name="channel_notices">Sync messages</string>
+</resources>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An open page with three lines of text, the middle one marked, as when the text follows the voice. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M37,30h34a4,4 0 0,1 4,4v40a4,4 0 0,1 -4,4h-34a4,4 0 0,1 -4,-4v-40a4,4 0 0,1 4,-4z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M41,42h26M41,66h16"
+        android:strokeWidth="4"
+        android:strokeColor="#A9BFBB"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M41,54h26"
+        android:strokeWidth="7"
+        android:strokeColor="#1F6660"
+        android:strokeLineCap="round" />
+</vector>

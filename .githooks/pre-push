@@ -1,0 +1,16 @@
+#!/bin/sh
+PY=$(command -v python3 || command -v python)  # python3 on Linux/macOS, python on Windows
+# Checks every commit that is about to be pushed (content, messages, authors).
+# Enable once per clone:  git config core.hooksPath .githooks
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue          # branch deletion
+  if [ "$remote_sha" = "$zero" ]; then
+    range="$local_sha"                            # new branch: check everything reachable
+  else
+    range="$remote_sha..$local_sha"
+  fi
+  "$PY" scripts/check_private_data.py --range "$range" --require-terms || status=1
+done
+exit $status

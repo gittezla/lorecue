@@ -1,0 +1,66 @@
+# Lorecue. The settings are explained in README.md, you do not have to change anything in this file.
+name: lorecue
+
+x-common: &common
+  user: "${PUID:-1000}:${PGID:-1000}"
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+x-books: &books
+  type: bind
+  source: "${LIBRARY_DIR:?Set LIBRARY_DIR to the folder with your books}"
+  target: /library/main
+  read_only: true
+  bind: {create_host_path: false}
+
+x-more-books: &more-books
+  <<: *books
+  source: "${LIBRARY_DIR_2:-${LIBRARY_DIR}}"
+  target: /library/second
+
+services:
+  server:
+    <<: *common
+    build: .
+    image: lorecue-server:0.1.0
+    ports: ["${BIND_IP:-0.0.0.0}:${PORT:-8674}:8674"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      TZ: "${TZ:-Etc/UTC}"
+      AUDIOBOOKSHELF_URL: "${AUDIOBOOKSHELF_URL:?Set AUDIOBOOKSHELF_URL to the address of your Audiobookshelf server}"
+      SCAN_MINUTES: "${SCAN_MINUTES:-15}"
+      WHISPER_MODEL: "${WHISPER_MODEL:-base}"
+    volumes:
+      - *books
+      - *more-books
+      - "${DATA_DIR:-./data}:/data"
+      - "${KEYS_DIR:-./keys}:/keys:ro"
+    mem_limit: "${SERVER_MEMORY:-1g}"
+    cpus: "${SERVER_CPUS:-1}"
+    pids_limit: 200
+
+  transcriber:
+    <<: *common
+    build: ./transcriber
+    image: lorecue-transcriber:0.1.0
+    environment:
+      TZ: "${TZ:-Etc/UTC}"
+      WHISPER_MODEL: "${WHISPER_MODEL:-base}"
+      WHISPER_THREADS: "${WHISPER_THREADS:-2}"
+      PAUSE_AT_CELSIUS: "${PAUSE_AT_CELSIUS:-85}"
+      PAUSE_AT_LOAD: "${PAUSE_AT_LOAD:-0}"
+      KEEP_FREE_MB: "${KEEP_FREE_MB:-700}"
+    volumes:
+      - *books
+      - *more-books
+      - "${DATA_DIR:-./data}:/data"
+    mem_limit: "${TRANSCRIBER_MEMORY:-2g}"
+    cpus: "${TRANSCRIBER_CPUS:-2}"
+    cpu_shares: 128
+    pids_limit: 200

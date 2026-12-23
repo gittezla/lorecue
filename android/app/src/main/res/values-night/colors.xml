@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ground">#121414</color>
+    <color name="surface">#1B1E1E</color>
+    <color name="surface_high">#282C2C</color>
+    <color name="ink">#E6E8E7</color>
+    <color name="ink_muted">#A0A7A5</color>
+    <color name="line">#2C3131</color>
+    <color name="control_line">#7E8785</color>
+    <color name="accent">#86BDB4</color>
+    <color name="on_accent">#10211E</color>
+    <color name="accent_soft">#20302D</color>
+    <color name="page_mark">#25403B</color>
+    <color name="danger">#F0958C</color>
+</resources>

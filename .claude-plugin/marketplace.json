@@ -1,0 +1,12 @@
+{
+  "name": "lorecue",
+  "owner": { "name": "gittezla", "url": "https://github.com/gittezla" },
+  "metadata": { "description": "Make spoiler-free book knowledge for the Lorecue app with your own Claude Code" },
+  "plugins": [
+    {
+      "name": "lorecue",
+      "source": "./plugin",
+      "description": "Reads a book from your Lorecue server chapter by chapter and saves summaries, characters, places and relations"
+    }
+  ]
+}

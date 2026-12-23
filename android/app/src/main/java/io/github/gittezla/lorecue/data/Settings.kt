@@ -1,0 +1,178 @@
+package io.github.gittezla.lorecue.data
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.core.content.edit
+import io.github.gittezla.lorecue.net.TokenStore
+import io.github.gittezla.lorecue.net.Tokens
+import org.json.JSONObject
+import java.security.KeyStore
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** The app's settings. Nothing in here is confidential. */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    /** Address of the Audiobookshelf server, empty before the first sign-in. */
+    var serverUrl: String
+        get() = sp.getString("serverUrl", "").orEmpty()
+        set(value) = sp.edit { putString("serverUrl", value.trim().trimEnd('/')) }
+
+    /** Address of the Lorecue server, empty without one. */
+    var loreUrl: String
+        get() = sp.getString("loreUrl", "").orEmpty()
+        set(value) = sp.edit { putString("loreUrl", value.trim().trimEnd('/')) }
+
+    /** The setup step for the Lorecue server was completed or skipped. */
+    var setupDone: Boolean
+        get() = sp.getBoolean("setupDone", false)
+        set(value) = sp.edit { putBoolean("setupDone", value) }
+
+    /** The Lorecue server answers questions, as it said itself last time. */
+    var canAsk: Boolean
+        get() = sp.getBoolean("canAsk", false)
+        set(value) = sp.edit { putBoolean("canAsk", value) }
+
+    /** Light, dark or like the phone, see [Theme]. */
+    var theme: Theme
+        get() = Theme.entries.firstOrNull { it.key == sp.getString("theme", "") } ?: Theme.SYSTEM
+        set(value) = sp.edit { putString("theme", value.key) }
+
+    var libraryId: String
+        get() = sp.getString("libraryId", "").orEmpty()
+        set(value) = sp.edit { putString("libraryId", value) }
+
+    var lastBookId: String
+        get() = sp.getString("lastBookId", "").orEmpty()
+        set(value) = sp.edit { putString("lastBookId", value) }
+
+    var speed: Float
+        get() = sp.getFloat("speed", 1f)
+        set(value) = sp.edit { putFloat("speed", value) }
+
+    /** How far the skip buttons go, in seconds. */
+    var jumpBack: Int
+        get() = sp.getInt("jumpBack", 10)
+        set(value) = sp.edit { putInt("jumpBack", value) }
+
+    var jumpForward: Int
+        get() = sp.getInt("jumpForward", 30)
+        set(value) = sp.edit { putInt("jumpForward", value) }
+
+    var sort: String
+        get() = sp.getString("sort", "title").orEmpty()
+        set(value) = sp.edit { putString("sort", value) }
+
+    var filter: String
+        get() = sp.getString("filter", "all").orEmpty()
+        set(value) = sp.edit { putString("filter", value) }
+
+    var libraryLoadedAt: Long
+        get() = sp.getLong("libraryLoadedAt", 0)
+        set(value) = sp.edit { putLong("libraryLoadedAt", value) }
+
+    /** When the server's listening statistics were last fetched, 0 = never. */
+    var statsLoadedAt: Long
+        get() = sp.getLong("statsLoadedAt", 0)
+        set(value) = sp.edit { putLong("statsLoadedAt", value) }
+
+    /** Random id of this installation, for the server's list of devices. */
+    val deviceId: String
+        get() = sp.getString("deviceId", null) ?: UUID.randomUUID().toString().also { id -> sp.edit { putString("deviceId", id) } }
+
+    /** The account the data on the phone belongs to. When another one signs in, everything is deleted first. */
+    var userId: String
+        get() = sp.getString("userId", "").orEmpty()
+        set(value) = sp.edit { putString("userId", value) }
+
+    /** Backup on the Lorecue server: when last, its checksum, and whether an existing one has been dealt with. */
+    var backupAt: Long
+        get() = sp.getLong("backupAt", 0)
+        set(value) = sp.edit { putLong("backupAt", value) }
+
+    var backupHash: String
+        get() = sp.getString("backupHash", "").orEmpty()
+        set(value) = sp.edit { putString("backupHash", value) }
+
+    var backupAnswered: Boolean
+        get() = sp.getBoolean("backupAnswered", false)
+        set(value) = sp.edit { putBoolean("backupAnswered", value) }
+
+    fun clearBackup() = sp.edit {
+        remove("backupAt")
+        remove("backupHash")
+        remove("backupAnswered")
+    }
+
+    fun clearAccount() = sp.edit {
+        remove("userId")
+        remove("libraryId")
+        remove("lastBookId")
+        remove("libraryLoadedAt")
+        remove("statsLoadedAt")
+        remove("setupDone")
+        remove("canAsk")
+    }
+}
+
+enum class Theme(val key: String) { SYSTEM("system"), LIGHT("light"), DARK("dark") }
+
+/**
+ * The tokens of the sign-in, encrypted with a key from the Android Keystore (AES-GCM). The key never leaves the
+ * device, and the file is excluded from backups.
+ */
+class TokenVault(context: Context) : TokenStore {
+    private val sp = context.getSharedPreferences("account", Context.MODE_PRIVATE)
+
+    override fun load(): Tokens? = open("tokens")?.let { o -> Tokens(o.getString("access"), o.getString("refresh"), o.getString("user"), o.optString("name")) }
+
+    override fun save(tokens: Tokens?) =
+        seal("tokens", tokens?.let { JSONObject().put("access", it.access).put("refresh", it.refresh).put("user", it.userId).put("name", it.username) })
+
+    private fun open(name: String): JSONObject? {
+        val packed = sp.getString(name, null) ?: return null
+        return try {
+            val raw = Base64.decode(packed, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance(TRANSFORM)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, IV_LEN))
+            JSONObject(String(cipher.doFinal(raw, IV_LEN, raw.size - IV_LEN), Charsets.UTF_8))
+        } catch (_: Exception) {
+            // The key is gone, for example after moving to a new phone. Signing in again helps
+            null
+        }
+    }
+
+    private fun seal(name: String, value: JSONObject?) {
+        if (value == null) {
+            sp.edit(commit = true) { remove(name) }
+            return
+        }
+        val cipher = Cipher.getInstance(TRANSFORM)
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val packed = cipher.iv + cipher.doFinal(value.toString().toByteArray(Charsets.UTF_8))
+        sp.edit(commit = true) { putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)) }
+    }
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
+    }
+
+    private companion object {
+        const val ALIAS = "lorecue_account"
+        const val TRANSFORM = "AES/GCM/NoPadding"
+        const val IV_LEN = 12
+    }
+}

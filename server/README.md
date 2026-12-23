@@ -1,0 +1,180 @@
+# Lorecue server
+
+This is the server part of Lorecue. It runs next to your Audiobookshelf and gives the Android app three things.
+
+- The text of your EPUBs, sentence by sentence.
+- The second at which each sentence is spoken in the audiobook, so that the text can follow the narration. The server finds this out by transcribing the audiobook on your own hardware.
+- Book knowledge, which means summaries, characters, places and relations for each chapter. It is optional and needs either an API key or Claude Code. The app only shows what you have already read or heard.
+
+Your library is mounted read-only. Lorecue never changes a book and never writes anything into Audiobookshelf.
+
+## What you need
+
+You need a running Audiobookshelf server and a machine with Docker Compose 2.24 or newer, amd64 or arm64. About 3 GB of memory should be free while audiobooks are transcribed. The machine has to be able to read the folder with your books, usually because Audiobookshelf runs on the same one.
+
+The books have to be free of DRM. An EPUB with DRM is recognised and left out with a message.
+
+## Setup
+
+Go to the folder `server` and create a file named `.env` from the example.
+
+```bash
+cd server
+cp env.example .env
+id
+```
+
+Open `.env` and fill in the first four lines. `AUDIOBOOKSHELF_URL` is the address under which other devices in your network reach Audiobookshelf. `localhost` does not work, because inside a container that is the container itself. `LIBRARY_DIR` is the folder on this machine in which your audiobooks and e-books are. `PUID` and `PGID` are the numbers that `id` shows for a user who may read this folder and write into `data`.
+
+```bash
+docker compose up -d --build
+docker compose exec server lorecue check
+```
+
+The first start takes a few minutes. The transcriber downloads its speech model once, 148 MB for the default model, and says so in its log. The check will report that the Audiobookshelf key is still missing.
+
+Create the key in Audiobookshelf under Settings, API Keys. It acts for a user, so choose one who can see all libraries you want to use. Then open `http://<address of this machine>:8674/setup`, sign in with an Audiobookshelf admin account and enter the key under Connection. If you would rather not use the page, save the key as a file named `keys/audiobookshelf_api_key`.
+
+Run the check again. When it says that everything is fine, choose a book on the setup page and press Transcribe, or do it on the command line.
+
+```bash
+docker compose exec server lorecue books
+docker compose exec server lorecue transcribe <key from the list>
+```
+
+How long a book takes depends on the machine and the model. The setup page shows the remaining time once the first minutes are done. Until then the app already shows the book as plain text.
+
+## Settings
+
+These go into `.env`. Run `docker compose up -d` after a change.
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `AUDIOBOOKSHELF_URL` | none, required | Address of Audiobookshelf as seen from this machine. If it runs on the same one, `http://host.docker.internal:13378` works as well |
+| `LIBRARY_DIR` | none, required | Folder with your audiobooks and e-books, mounted read-only |
+| `LIBRARY_DIR_2` | same as `LIBRARY_DIR` | A second folder, for example if e-books are kept somewhere else |
+| `PUID`, `PGID` | `1000` | User and group the containers run as |
+| `DATA_DIR` | `./data` | Texts, transcripts, knowledge, settings, backups and the speech model |
+| `KEYS_DIR` | `./keys` | Folder for key files, see below |
+| `BIND_IP` | `0.0.0.0` | Address the service listens on. Use `127.0.0.1` behind a reverse proxy on the same machine |
+| `PORT` | `8674` | Port of the service |
+| `TZ` | `Etc/UTC` | Time zone for the log, the daily budget and the backups |
+| `SCAN_MINUTES` | `15` | Time between two scans of the library |
+| `WHISPER_MODEL` | `base` | Speech model. `tiny`, `base`, `small`, `medium` and `large-v3` are possible |
+| `WHISPER_THREADS` | `2` | Threads for the transcription |
+| `TRANSCRIBER_CPUS`, `TRANSCRIBER_MEMORY` | `2`, `2g` | Limits of the transcriber |
+| `SERVER_CPUS`, `SERVER_MEMORY` | `1`, `1g` | Limits of the server |
+| `PAUSE_AT_CELSIUS` | `85` | The transcription rests while the processor is hotter |
+| `PAUSE_AT_LOAD` | `0` | It rests above this load average. `0` means one and a half times the number of processor cores |
+| `KEEP_FREE_MB` | `700` | It rests while less memory than this is free |
+
+`base` is enough for most books, because the transcript is only compared with the text you already have. Try `small` if many sentences have no time. It needs more memory and takes clearly longer. For `medium` and `large-v3` raise `TRANSCRIBER_MEMORY`, roughly to 3 GB and 5 GB. These two numbers are estimates and have not been measured. A new model is only used for books that are transcribed from then on.
+
+Everything else is on the setup page. That includes the AI provider, the models, the budgets, the language of the summaries, and whether users may ask questions.
+
+### Key files
+
+Every key can be entered on the setup page. It is then stored in `data/keys.json`, readable only for the user the containers run as, and never shown again. The import token is the one exception, because you have to copy it somewhere.
+
+You can also put a key into a file in the folder `keys`. A file always wins over the setup page. The files have no ending and contain nothing but the key.
+
+| File | For |
+| --- | --- |
+| `audiobookshelf_api_key` | Scanning the library |
+| `anthropic_api_key`, `openai_api_key`, `openrouter_api_key` | The AI providers |
+| `custom_api_key` | Another service that speaks the format of OpenAI, if it needs a key |
+| `import_token` | A token of your own choice for the Claude Code plugin |
+
+## Audiobooks and e-books
+
+If the EPUB is in the same Audiobookshelf item as the audiobook, there is nothing to do. If they are separate items, Lorecue connects them when title and author are the same and no other item fits as well. Everything less certain is left to you. The list is at the bottom of the books page, and a wrong pair can be separated in the details of the book. Users need access to both items to see a pair.
+
+The EPUB has to be the same edition and language as the audiobook. An abridged audiobook works, the parts that are not read aloud simply have no time.
+
+Lorecue has been written with languages in Latin script in mind. The language of an audiobook is detected from three places in the recording.
+
+## Book knowledge
+
+There are two ways to get it, and both write the same format.
+
+**With an API key.** Choose Anthropic, OpenAI, OpenRouter or the address of a compatible service on the setup page. Then open the details of a book, look at the estimate and set a budget. The estimate is rough, because nobody can know in advance how long a model thinks. The budget is a hard limit. A chapter is not started if the longest possible answer would no longer fit. The budget of a finished or stopped job is not carried over, and a new job goes on with the next open chapter.
+
+**With Claude Code.** The Lorecue plugin reads the book with your own Claude plan and sends the result here. It needs the address of the server and the import token from the setup page. Lorecue itself has no sign-in for Claude subscriptions.
+
+A book is read strictly chapter by chapter, and a request never contains text from a later chapter. The server checks every entry. It refuses entries that are too long, that copy longer passages, or that use a name which only comes up later in the book. It cannot check whether a summary is right. Models make mistakes, and a model may know a famous book already, so a stray hint is possible in spite of the instructions.
+
+Prices are in `lorecue/prices.json`, together with the date on which they were looked up. To correct them, copy the file to `data/prices.json` and change it there. For OpenRouter the current prices are asked for. If the price of a model is not known, you see tokens only and the budget is counted in tokens.
+
+### What leaves your network
+
+Without an AI provider, nothing. The only download is the speech model from Hugging Face.
+
+With a provider, reading a book sends its text chapter by chapter to that provider. A question sends the question, the last questions and answers of that chat, and the text and knowledge up to the position of the reader. Names of users are never sent.
+
+## Access from outside
+
+The service speaks plain HTTP, which is meant for your home network. For access from outside use a VPN or a reverse proxy with HTTPS. The proxy should send `X-Forwarded-Proto`. Since passwords are entered on the setup page, it is a good idea to leave `/setup` out of what the proxy passes on.
+
+Users sign in to the app with their Audiobookshelf account. Lorecue asks Audiobookshelf whether a sign-in is valid, remembers a yes for ten minutes, and shows each user only the books Audiobookshelf shows them.
+
+## Updating
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Texts are built again if the new version reads EPUBs differently. Transcripts and knowledge stay.
+
+## Backing up
+
+Everything worth keeping is in `data`. Stop the containers, copy the folder and start them again.
+
+```bash
+docker compose stop
+tar --exclude=data/models -czf lorecue-backup.tar.gz data
+docker compose start
+```
+
+The archive contains your keys, so keep it in a safe place. `data/models` can be left out, it is downloaded again. The transcripts are what takes longest to make again, and knowledge made with an API key has cost money.
+
+The folder `data/backups` holds the bookmarks, reading positions and chats which the app sends, one version for each day and 14 days for each user.
+
+## When something does not work
+
+Start with the check. It looks at each part and names the one that is missing. The exit code is 0 only if everything is fine.
+
+```bash
+docker compose exec server lorecue check
+docker compose logs --tail 50
+```
+
+| What you see | What helps |
+| --- | --- |
+| The data folder cannot be written | Set `PUID` and `PGID` to the owner of the folder, or run `sudo chown -R 1000:1000 data` with your numbers |
+| The book folder is empty | `LIBRARY_DIR` points to the wrong place, or the disk was not mounted when the containers started |
+| The files are not in the mounted folder | Audiobookshelf uses another folder than `LIBRARY_DIR`. The part of the path from the library folder downwards has to be the same on both sides |
+| Audiobookshelf cannot be reached | Use the address in your network and not `localhost`. If Audiobookshelf answers with a redirect, enter the final address |
+| The text does not fit the audiobook | Another edition, another language, or a wrong pair. The text is served without times |
+| Transcription rests all the time | The machine is hot, busy or short of memory. The setup page says which. Raise the limit if you know that it is fine |
+| A book fails to transcribe | The log of the transcriber names the reason. Damaged files and files with DRM are tried again every six hours |
+| A book is missing in the app | It needs an EPUB, and the user has to see it in Audiobookshelf. A new book appears after the next scan |
+| The setup page does not let you in | It needs an admin of Audiobookshelf. After five wrong passwords you have to wait ten minutes. If you sign in with OpenID and have no password, use an API key of an admin |
+
+## Security
+
+Both containers run without root, without extra rights and with a read-only file system. There is no access to the Docker socket. The transcriber has no open port. It does share the data folder with the server, and that is where the keys from the setup page are. If you want to keep them apart, use key files, which are only mounted into the server.
+
+The log contains titles of books and technical errors. It never contains keys, questions, answers or the names of users.
+
+## Development
+
+The server needs Python 3.13 and no packages. The tests need pytest, and for the transcriber also numpy and PyAV. They use stand-ins for Audiobookshelf and the AI providers, so they cost nothing and need no network.
+
+```bash
+python3 -m venv venv
+venv/bin/pip install pytest numpy==2.5.5 av==19.0.2
+venv/bin/python -m pytest tests
+```
+
+The calls are described in [docs/api.md](../docs/api.md). Two more exist for the command line, `GET /v1/status` and `PUT /v1/books/{key}/transcript`.
