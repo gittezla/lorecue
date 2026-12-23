@@ -159,6 +159,8 @@ def test_models_and_live_prices(client, app):
     assert app.prices.of("openrouter", "big") is None
     client.learn_prices("openrouter", "big")
     assert app.prices.of("openrouter", "big") == pytest.approx({"input": 2, "output": 10, "read": 0.1, "write": 2})
+    long = openrouter_price({"prompt": "0.0000001", "completion": "0.0000005", "overrides": [{"min_prompt_tokens": 100000, "prompt": "0.0000005", "completion": "0.0000025"}]})
+    assert long["above"] == 99_999 and long["input"] == pytest.approx(0.1) and long["long"]["output"] == pytest.approx(2.5)
     assert openrouter_price({"prompt": "-1", "completion": "-1"}) is None and openrouter_price(None) is None
 
 

@@ -338,14 +338,21 @@ def chat_usage(u):
 
 
 def openrouter_price(p):
-    """Their prices are strings in dollars for one token."""
+    """Their prices are strings in dollars for one token. Some models cost more once the prompt has a certain length."""
+    def read(p):
+        return {"input": float(p["prompt"]) * 1e6, "output": float(p["completion"]) * 1e6,
+                "read": float(p.get("input_cache_read") or p["prompt"]) * 1e6,
+                "write": float(p.get("input_cache_write") or p["prompt"]) * 1e6}
     try:
-        price = {"input": float(p["prompt"]) * 1e6, "output": float(p["completion"]) * 1e6}
-        price["read"] = float(p.get("input_cache_read") or p["prompt"]) * 1e6
-        price["write"] = float(p.get("input_cache_write") or p["prompt"]) * 1e6
+        price = read(p)
+        if min(price.values()) < 0:
+            return None
+        steps = [(int(o["min_prompt_tokens"]), read({**p, **o})) for o in p.get("overrides") or () if o.get("min_prompt_tokens")]
+        if steps:                                            # with several steps the highest price counts from the first one on
+            price.update(above=min(n for n, _ in steps) - 1, long={k: max(s[k] for _, s in steps) for k in ("input", "output", "read", "write")})
     except (TypeError, KeyError, ValueError, AttributeError):
         return None
-    return price if min(price.values()) >= 0 else None
+    return price
 
 
 def broken_off(provider):

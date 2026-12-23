@@ -202,6 +202,48 @@ def shorten(text, longest):
     return cut[:ends[-1]] if ends and ends[-1] > longest * 0.5 else cut[:longest - 1].rstrip() + "…"
 
 
+def tidy(entry, known):
+    """(entry, rows that were taken out). Puts small things right that are not worth paying for another answer, such as an
+    alias that gives something away or a relation to somebody who is not in the list. The original stays as it is."""
+    if not isinstance(entry, dict) or any(not isinstance(entry.get(f, []), list) for f in MANY if f != "aliases"):
+        return entry, 0
+    entry = {k: v for k, v in entry.items() if k in ENTRY}
+    for field in ("characters", "terms", "relations"):
+        entry[field] = [{k: v for k, v in r.items() if k in FIELDS[field]} for r in entry.get(field, []) if isinstance(r, dict)]
+    for field, name, limit in (("characters", "role", "role"), ("characters", "events", "events"), ("characters", "portrait", "portrait"),
+                               ("terms", "text", "term"), ("relations", "text", "relation")):
+        for row in entry[field]:
+            if isinstance(row.get(name), str):
+                row[name] = shorten(row[name], LIMITS[limit])
+    for field in ("characters", "terms"):
+        for row in entry[field]:
+            if isinstance(row.get("aliases"), list):
+                row["aliases"] = [a for a in row["aliases"] if isinstance(a, str) and a.strip() and len(a) <= LIMITS["name"]
+                                  and not known.too_early(a, field == "characters")][:MANY["aliases"]]
+    people = {fold(c["name"]) for c in entry["characters"] if isinstance(c.get("name"), str)}
+    aliases = {fold(a) for c in entry["characters"] for a in rows_of(c, "aliases", str)}
+    known_people = people | aliases | set(known.main) | set(known.alias)
+    before = len(entry["terms"]) + len(entry["relations"])
+    terms, seen = [], set()
+    for t in entry["terms"]:
+        name = t.get("name")
+        if isinstance(name, str) and (fold(name) in seen or fold(name) in people or known.too_early(name, False)):
+            continue
+        seen.add(fold(name) if isinstance(name, str) else None)
+        terms.append(t)
+    relations, pairs = [], set()
+    for r in entry["relations"]:
+        a, b = r.get("a"), r.get("b")
+        if isinstance(a, str) and isinstance(b, str):
+            pair = (fold(a), fold(str(r.get("kind"))), fold(b))
+            if fold(a) == fold(b) or pair in pairs or fold(a) not in known_people or fold(b) not in known_people:
+                continue
+            pairs.add(pair)
+        relations.append(r)
+    entry["terms"], entry["relations"] = terms, relations
+    return entry, before - len(terms) - len(relations)
+
+
 def mend(entry, index, known):
     """Removes what still breaks a rule after all repairs. Returns None if the summary itself cannot be used."""
     if not isinstance(entry, dict):

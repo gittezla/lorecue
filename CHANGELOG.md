@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1
+
+- The estimate for summaries was much too low for some models, and the server then stopped before the book was finished. It now counts corrections, and it knows the models at OpenRouter that cost several times as much for long requests
+- A conversation with such a model ends before the higher price begins
+- Small mistakes in an answer are put right by the server and no longer paid for with another request
+- When the limit is reached during a correction, the chapter is kept
+
 ## 0.7.0
 
 - You can choose to see the whole book in the summaries, characters and places, not only what you have read or heard. The app warns first, it applies to that book only, and you can hide it again

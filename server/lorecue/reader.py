@@ -110,9 +110,16 @@ class Reader:
         return [{"index": i, "title": c["title"], "characters": c["characters"], "reason": c["skip"]}
                 for i, c in enumerate(self.library.ready(key)["chapters"]) if c["skip"] and c["characters"] and i not in done]
 
+    def _longest(self, provider, model):
+        """How long a conversation may get. Some models cost several times as much above a certain length, and the number of
+        tokens is only a guess, so it ends well before that."""
+        above = (self.client.prices.of(provider, model) or {}).get("above")
+        limit = self.settings.get("contextTokens")
+        return min(limit, max(30_000, int(above * 0.6))) if above else limit
+
     def _simulate(self, provider, model, chapters, before=0):
         """(usage, US dollars or None) for reading chapters with so many characters, after some that are finished already."""
-        limit, rules = self.settings.get("contextTokens"), tokens(provider, prompts.READER)
+        limit, rules = self._longest(provider, model), tokens(provider, prompts.READER)
         state = tokens(provider, min(limit * 0.8, 3000 * before))
         usage, cost, conversation = no_usage(), 0.0, 0
         for characters in chapters:
@@ -122,7 +129,8 @@ class Reader:
                 conversation, fresh = 0, rules + state + new
             else:
                 fresh = new + entry
-            step = {"input": 0, "write": fresh, "read": conversation, "output": output}
+            # An entry often has to be corrected. The model then sees its own entry and writes the whole of it again
+            step = {"input": 0, "write": fresh + entry, "read": 2 * conversation + fresh, "output": 2 * output}
             conversation += fresh
             state = min(state + tokens(provider, 2500), int(limit * 0.32))
             for k in usage:
@@ -288,7 +296,7 @@ class Reader:
         if not meta:
             raise JobError("not_found", "The text of this book is not available any more.")
         language = self.settings.get("language") or meta["language"]
-        system, limit = prompts.reader(language), self.settings.get("contextTokens")
+        system, limit = prompts.reader(language), self._longest(provider, job["model"])
         conversation = []
         for index, title, _ in self._plan(key, job.get("include") or ()):
             if stop.is_set():
@@ -350,7 +358,9 @@ class Reader:
         for repair in range(REPAIRS + 1):
             answer = self._request(job, stop, system, messages)
             if answer is None:
-                return None
+                if entry is None:
+                    return None
+                break                                        # this chapter is paid for, so it is kept without the corrections
             if answer.stop == "refusal":
                 raise ProviderError("The model refused to write about this chapter. Another model may do it.")
             found = parse_json(answer.text) if answer.stop == "end" else None
@@ -364,7 +374,13 @@ class Reader:
             problems = checks.check(entry, index, known)
             if not problems:
                 break
+            tidied, gone = checks.tidy(entry, known)
+            if gone <= max(3, (len(entry.get("terms") or ()) + len(entry.get("relations") or ())) // 4) and not checks.check(tidied, index, known):
+                entry = tidied
+                break
             if repair < REPAIRS:
+                fields = sorted({str(place[0]) if place else "entry" for place, _ in problems})
+                say(f"Chapter {index} of {job['title']} is asked for again, {len(problems)} points in {', '.join(fields)}")
                 listed = "\n".join(f"- {sentence}" for _, sentence in problems[:40])
                 messages = [*conversation, {"role": "assistant", "content": json.dumps(found, ensure_ascii=False)},
                             {"role": "user", "content": f"The entry breaks these rules.\n{listed}\nSend the whole entry again with these points corrected."}]

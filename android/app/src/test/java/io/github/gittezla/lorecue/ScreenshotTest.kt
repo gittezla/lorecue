@@ -189,7 +189,7 @@ class ScreenshotTest {
         rig.scrollTo("About this book")
         rig.save("book-no-summaries")
         rig.tap("Create summaries and characters")
-        rig.waitFor("The estimate") { "about $0.45" in rig.texts() }
+        rig.waitFor("The estimate") { "about $0.82" in rig.texts() }
         rig.save("summaries")
         rig.scrollTo("With Claude Code or Codex")
         rig.save("summaries-agent")

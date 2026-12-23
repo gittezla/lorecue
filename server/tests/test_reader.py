@@ -153,6 +153,32 @@ def test_mistakes_are_corrected(reader, ready, ai):
     assert "breaks these rules" not in everything_sent(ai.seen[2])         # the attempt does not stay in the conversation
 
 
+def test_small_things_are_put_right_without_another_request(reader, ready, ai):
+    def reply(body):
+        e = entry(index_of(body), characters=[person("River")])
+        e["relations"] = [{"a": "River", "kind": "friend of", "b": "Nobody we know", "text": "They met once."}]
+        return json.dumps(e)
+    ai.reply = reply
+    reader.start("story", budget=5)
+    wait(reader, "done")
+    assert len(ai.seen) == 5 and not ready.knowledge.entries("story")[0]["relations"]
+    assert [c["name"] for c in ready.knowledge.entries("story")[0]["characters"]] == ["River"]
+
+
+def test_a_paid_chapter_is_kept_when_the_money_ends_during_a_correction(reader, ready, ai):
+    ai.usage = (0, 0, 0, 5000)                               # 0.10 dollars each
+    ai.reply = lambda body: json.dumps(entry(index_of(body), characters=[person("River"), person("Lamp", role="")]))
+    reader.start("story", budget=0.13)
+    assert wait(reader, "budget")["done"] == 1 and len(ai.seen) == 1
+    assert [c["name"] for c in ready.knowledge.entries("story")[0]["characters"]] == ["River"]
+
+
+def test_a_conversation_ends_before_the_price_goes_up(ready):
+    ready.settings.update(contextTokens=200_000)
+    assert ready.reader._longest("anthropic", "claude-haiku-5-5") == 60_000
+    assert ready.reader._longest("anthropic", "claude-opus-5-6") == 200_000
+
+
 def test_what_cannot_be_corrected_is_cut_out(reader, ready, ai):
     ai.reply = lambda body: json.dumps(entry(index_of(body), characters=[person("River"), person("Lamp", role="")]))
     reader.start("story", budget=5)

@@ -54,14 +54,14 @@ class SummaryWindowTest {
     fun anAdminSeesThePriceAndTheLimit(): Unit = rig(state("none"), "start").use { rig ->
         assertFalse("Story so far" in rig.texts())
         rig.tap("Create summaries and characters")
-        rig.waitFor("The estimate") { "about $0.45" in rig.texts() }
+        rig.waitFor("The estimate") { "about $0.82" in rig.texts() }
         assertTrue(rig.texts().any { "press and hold a name" in it.lowercase() })
-        assertTrue("A rough guess for 10 chapters. It stops by itself at $0.91." in rig.texts())
+        assertTrue("A rough guess for 10 chapters. It stops by itself at $1.64." in rig.texts())
         assertTrue("Runs on your Lorecue server" in rig.texts() && rig.texts().any { "close the app or restart the phone" in it })
         assertTrue("nothing was started", rig.orders().isEmpty())
         rig.tap("Create now")
         rig.waitFor("The start") { "Summaries are being made" in rig.texts() }
-        assertEquals(0.91, rig.orders().single().getDouble("budget"), 0.0)
+        assertEquals(1.64, rig.orders().single().getDouble("budget"), 0.0)
         assertTrue("Waiting for its turn" in rig.texts())
     }
 
@@ -109,7 +109,7 @@ class SummaryWindowTest {
         rig.waitFor("The providers") { "OpenAI" in rig.texts() }
         rig.tap("Model for summaries")
         rig.waitFor("The models") { "anthropic/claude-opus-5.6" in rig.texts() }
-        assertTrue(rig.texts().containsAll(listOf("about $0.91", "about $0.02", "Price unknown")))
+        assertTrue(rig.texts().containsAll(listOf("about $1.63", "about $0.06", "Price unknown")))
         rig.labels(rig.shell).filterIsInstance<EditText>().single().setText("opus")
         assertFalse("anthropic/claude-haiku-5.5" in rig.texts())
         rig.tap("anthropic/claude-opus-5.6")
