@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- While the server still prepares a book for reading along, the app says so. It shows how far that is and how long it takes, and offers to start when it is ready
+- The transcriber no longer piles up threads during long books, and its health check no longer fails because of that
+
 ## 0.2.0
 
 - Themes for the reader, ready-made ones and your own

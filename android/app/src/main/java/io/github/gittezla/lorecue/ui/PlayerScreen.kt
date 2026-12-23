@@ -51,7 +51,7 @@ internal class PlayerScreen(host: Shell, private val itemId: String) : Screen(ho
     private val speed = Tool(R.drawable.ic_speed) { chooseSpeed() }
     private val sleep = Tool(R.drawable.ic_sleep) { chooseSleep() }
     private val chapters = Tool(R.drawable.ic_list) { host.open(ChaptersScreen(host, itemId)) }.apply { label.text = s(R.string.chapters) }
-    private val reading = Tool(R.drawable.ic_follow) { host.read(itemId) }
+    private val reading = Tool(R.drawable.ic_follow) { if (lorecue.read.entryForItem(itemId)?.followsLater == true) host.explainFollow(itemId) else host.read(itemId) }
     private val people = Tool(R.drawable.ic_person) { withText { key, title -> host.open(LoreScreen(host, key, title, reach, LoreScreen.PEOPLE)) } }.apply { label.text = s(R.string.characters) }
     private val ask = Tool(R.drawable.ic_question) { withText { key, title -> host.open(AskScreen(host, key, title, reach)) } }.apply { label.text = s(R.string.ask_short) }
     private val textTools = tools(reading, people, ask)
@@ -151,7 +151,7 @@ internal class PlayerScreen(host: Shell, private val itemId: String) : Screen(ho
         val entry = lorecue.read.entryForItem(itemId)
         textTools.visibility = if (entry != null) View.VISIBLE else View.GONE
         if (entry != null) {
-            reading.label.text = s(if (entry.timed) R.string.read_along else R.string.read)
+            reading.label.text = s(if (entry.timed || entry.followsLater) R.string.read_along else R.string.read)
             people.visibility = if (lorecue.read.hasLore(entry.key)) View.VISIBLE else View.GONE
             ask.visibility = if (lorecue.prefs.canAsk) View.VISIBLE else View.GONE
             recap = lorecue.recapDue(entry)

@@ -24,7 +24,20 @@ data class ReadEntry(
     val knowledge: String = "",
     /** Set if the e-book is an item of its own in Audiobookshelf. [itemId] is the audiobook then. */
     val ebookItemId: String = "",
-)
+    /** null without audio, and with a server that does not tell. */
+    val readAlong: ReadAlong? = null,
+) {
+    /** The text does not follow the narration yet, but it will. */
+    val followsLater: Boolean get() = !timed && readAlong?.coming == true
+}
+
+/** How far the server is with the audio times of a text. [percent] of the audiobook are done, [secondsLeft] is 0 if unknown. */
+data class ReadAlong(val state: State, val percent: Int = 0, val secondsLeft: Int = 0) {
+    enum class State { READY, RUNNING, WAITING, PAUSED, STOPPED, BUILDING, FAILED, OFF }
+
+    /** It is on its way and will be ready without anybody doing something in the app. */
+    val coming: Boolean get() = state in setOf(State.RUNNING, State.WAITING, State.PAUSED, State.STOPPED, State.BUILDING)
+}
 
 /** An image in the text, width and height in pixels. */
 data class ReadImage(val width: Int, val height: Int)

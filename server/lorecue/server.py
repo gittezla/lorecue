@@ -85,20 +85,49 @@ class App:
                    "chapters": len(chapters), "known": len(done), "leftOut": len([i for i, c in enumerate(parts) if c["skip"] and c["characters"] and i not in done]),
                    "paired": self.library.pairs.get(key) or "", "manual": key in self.settings.get("pairs")}
             if b["audio"]:
-                complete, end = self.library.transcript(key, b)
-                row["progress"] = round(100 * end / b["duration"], 1) if b["duration"] else 0
-                wanted = self.library.wants_transcript(key, choices)
-                error = (status.get("errors") or {}).get(key)
-                row["transcript"] = ("ready" if complete else "failed" if wanted and error else
-                                     "running" if wanted and (status.get("job") or {}).get("id") == key else "waiting" if wanted else "none")
-                if row["transcript"] == "failed":
-                    row["problem"] = error
-                if wanted and any(not t["path"] for t in b["audio"]):
-                    row["transcript"], row["problem"] = "failed", "The audio files are not in the mounted folder."
+                row["transcript"], row["progress"], problem = self.transcript_state(key, b, status, choices)
+                row["problem"] = problem or row["problem"]
             if key in jobs:
                 row["job"] = jobs[key]["state"]
             rows.append(row)
         return sorted(rows, key=lambda r: r["title"].casefold())
+
+    def transcript_state(self, key, b, status, choices):
+        """(none, waiting, running, ready or failed, percent, what is wrong)"""
+        complete, end = self.library.transcript(key, b)
+        percent = round(100 * end / b["duration"], 1) if b["duration"] else 0
+        if not self.library.wants_transcript(key, choices):
+            return "ready" if complete else "none", percent, ""
+        if any(not t["path"] for t in b["audio"]):
+            return "failed", percent, "The audio files are not in the mounted folder."
+        if complete:
+            return "ready", percent, ""
+        error = (status.get("errors") or {}).get(key)
+        if error:
+            return "failed", percent, error
+        return "running" if (status.get("job") or {}).get("id") == key else "waiting", percent, ""
+
+    def read_along(self, key, b, meta, status, choices):
+        """How far reading along is, for the app. None without audio. It does not say why something failed, because that can
+        name files and every user may ask."""
+        if not b["audio"]:
+            return None
+        if meta["timed"]:
+            return {"state": "ready", "percent": 100, "secondsLeft": 0}
+        state, percent, _ = self.transcript_state(key, b, status, choices)
+        left = 0
+        if state == "ready":
+            state = "failed" if meta.get("problem") else "building"
+        elif state == "none":
+            state = "off"
+        elif state in ("running", "waiting"):
+            if self.settings.get("transcriptionPaused"):
+                state = "paused"
+            elif not status.get("alive"):
+                state = "stopped"
+            elif state == "running" and status.get("state") == "working":
+                left = int(status["job"].get("secondsLeft") or 0)
+        return {"state": state, "percent": int(percent), "secondsLeft": left}
 
     def state(self):
         library, settings = self.library, self.settings
@@ -340,12 +369,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def books(self):
         user, app, out = self.reader(), self.app, []
+        status, choices = app.library.transcriber(), app.settings.get("transcribe")
         for key, b in app.library.books().items():
             meta = app.library.ready(key)
             if meta and app.auth.may_see(user, b["needs"]):
                 out.append({"key": key, "itemId": key, "ebookItemId": next(iter(b["needs"] - {key}), ""), "title": b["title"], "author": b["author"], "timed": meta["timed"],
                             "version": meta["version"], "knowledgeVersion": app.knowledge.version(key), "sentences": meta["sentences"],
-                            "size": meta["size"], "images": len(meta["images"]), "imageBytes": meta["imageBytes"]})
+                            "size": meta["size"], "images": len(meta["images"]), "imageBytes": meta["imageBytes"],
+                            "readAlong": app.read_along(key, b, meta, status, choices)})
         out.sort(key=lambda b: b["title"].casefold())
         self.reply({"books": out, "features": {"ask": app.asker.available()}})
 

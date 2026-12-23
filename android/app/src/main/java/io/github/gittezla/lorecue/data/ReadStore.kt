@@ -14,6 +14,7 @@ import io.github.gittezla.lorecue.core.LoreChapter
 import io.github.gittezla.lorecue.core.LoreCharacter
 import io.github.gittezla.lorecue.core.LoreRelation
 import io.github.gittezla.lorecue.core.LoreTerm
+import io.github.gittezla.lorecue.core.ReadAlong
 import io.github.gittezla.lorecue.core.ReadBook
 import io.github.gittezla.lorecue.core.ReadChapter
 import io.github.gittezla.lorecue.core.ReadEntry
@@ -49,6 +50,10 @@ object ReadJson {
             imageBytes = o.optLong("imageBytes"),
             knowledge = o.text("knowledgeVersion"),
             ebookItemId = o.text("ebookItemId"),
+            readAlong = o.optJSONObject("readAlong")?.let { r ->
+                ReadAlong.State.entries.firstOrNull { it.name.equals(r.text("state"), ignoreCase = true) }
+                    ?.let { ReadAlong(it, r.optInt("percent").coerceIn(0, 100), r.optInt("secondsLeft").coerceAtLeast(0)) }
+            },
         )
     }.filter { BackupJson.KEY.matches(it.key) }
 

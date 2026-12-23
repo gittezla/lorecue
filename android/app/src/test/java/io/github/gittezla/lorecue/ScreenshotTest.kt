@@ -16,6 +16,7 @@ import io.github.gittezla.lorecue.ui.RecapScreen
 import io.github.gittezla.lorecue.ui.SettingsScreen
 import io.github.gittezla.lorecue.ui.StatsScreen
 import io.github.gittezla.lorecue.ui.StoredReach
+import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -128,6 +129,14 @@ class ScreenshotTest {
 
         rig.open { StatsScreen(it) }
         rig.save("statistics")
+        rig.server.readAlong = JSONObject().put("state", "running").put("percent", 72).put("secondsLeft", 1136)
+        rig.lorecue.read.refreshList()
+        rig.open { BookScreen(it, DemoText.ITEM) }
+        rig.save("book-preparing")
+        rig.tap("Listen and read")
+        rig.save("book-preparing-window")
+        rig.tap("OK", checkNotNull(rig.dialog()))
+        rig.server.readAlong = null
         rig.lorecue.prefs.serverUrl = "https://books.example.com"
         rig.lorecue.prefs.loreUrl = "https://lorecue.example.com"
         rig.open { SettingsScreen(it) }

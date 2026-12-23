@@ -5,6 +5,7 @@ import stat
 import time
 
 import pytest
+from conftest import transcribe
 from fakes import entry, make_epub, png
 
 from lorecue import net
@@ -12,7 +13,7 @@ from lorecue.auth import Auth
 
 
 def test_ping_needs_no_sign_in(http):
-    assert http("GET", "/ping") == (200, {"service": "lorecue", "version": "0.2.0", "api": 1})
+    assert http("GET", "/ping") == (200, {"service": "lorecue", "version": "0.3.0", "api": 1})
 
 
 CALLS = [("GET", "/v1/books"), ("GET", "/v1/books/story/text"), ("GET", "/v1/books/story/images/0"), ("GET", "/v1/books/story/knowledge"),
@@ -69,7 +70,8 @@ def test_book_list_and_text(ready, http):
     assert status == 200 and body["features"] == {"ask": False}
     b = body["books"][0]
     assert b["ebookItemId"] == ""
-    assert set(b) == {"key", "itemId", "ebookItemId", "title", "author", "timed", "version", "knowledgeVersion", "sentences", "size", "images", "imageBytes"}
+    assert set(b) == {"key", "itemId", "ebookItemId", "title", "author", "timed", "version", "knowledgeVersion", "sentences", "size", "images", "imageBytes", "readAlong"}
+    assert b["readAlong"] == {"state": "off", "percent": 0, "secondsLeft": 0}
     assert (b["key"], b["itemId"], b["timed"], b["knowledgeVersion"], b["sentences"], b["images"]) == ("story", "story", False, "", 205, 0)
     status, text = http("GET", "/v1/books/story/text", token="reader-token")
     assert text["format"] == 1 and text["version"] == b["version"] and len(text["chapters"]) == 5
@@ -347,6 +349,36 @@ def test_books_on_the_setup_page(ready, http):
     ready.knowledge.put("story", 0, entry(0), "agent")
     assert http.setup("GET", "state")[1]["books"][0]["known"] == 1
     assert http.setup("POST", "forget", {"key": "story"})[0] == 200 and http.setup("POST", "forget", {"key": "story"})[0] == 404
+
+
+def test_the_app_learns_how_long_reading_along_takes(ready, http):
+    def now():
+        return http("GET", "/v1/books", token="reader-token")[1]["books"][0]["readAlong"]
+
+    def status(**more):
+        (ready.data / "speech/transcriber/status.json").write_text(json.dumps({"time": time.time(), "state": "working", "errors": {}, **more}))
+    ready.library.set_transcribe("story", True)
+    assert now() == {"state": "stopped", "percent": 0, "secondsLeft": 0}
+    status(job={"id": "another", "secondsLeft": 90})
+    assert now() == {"state": "waiting", "percent": 0, "secondsLeft": 0}
+
+    b = ready.library.books()["story"]
+    transcribe(ready, "story", [("Once", 1.0)], duration=b["duration"] / 2)
+    status(job={"id": "story", "secondsLeft": 1136})
+    assert now() == {"state": "running", "percent": 50, "secondsLeft": 1136}
+    status(state="resting", job={"id": "story", "secondsLeft": 1136})
+    assert now() == {"state": "running", "percent": 50, "secondsLeft": 0}
+    ready.settings.update(transcriptionPaused=True)
+    assert now()["state"] == "paused"
+    ready.settings.update(transcriptionPaused=False)
+    status(errors={"story": "The file /library/main/secret.mp3 is broken."})
+    assert now() == {"state": "failed", "percent": 50, "secondsLeft": 0}
+
+    transcribe(ready, "story", [("Once", 1.0)], duration=b["duration"])
+    status()
+    assert now() == {"state": "building", "percent": 100, "secondsLeft": 0}
+    ready.library.build_all()
+    assert now()["state"] == "failed"                                            # a single word does not fit the text
 
 
 def test_covers_need_the_session_and_are_pictures(ready, http, abs_server):

@@ -33,7 +33,7 @@ Trouble with the key of an AI provider is never a 401, because the app would tak
 
 | Call | What |
 | --- | --- |
-| `GET /ping` | `{"service":"lorecue","version":"0.2.0","api":1}`, no sign-in |
+| `GET /ping` | `{"service":"lorecue","version":"0.3.0","api":1}`, no sign-in |
 | `GET /v1/books` | `{"books":[Book],"features":{"ask":true}}` |
 | `GET /v1/books/{key}/text` | Text |
 | `GET /v1/books/{key}/images/{n}` | image file |
@@ -41,12 +41,25 @@ Trouble with the key of an AI provider is never a 401, because the app would tak
 | `POST /v1/books/{key}/ask` | body `{"question","until","version","history":[{"question","answer","until"}]}` → `{"answer","chapter"}` |
 | `GET /v1/backup` / `POST /v1/backup` | bookmarks, reading positions and chats of this user, `{"device","data"}`, one version a day, 14 days |
 
-A book is `{"key","itemId","ebookItemId","title","author","timed":bool,"version","knowledgeVersion","sentences","size","images","imageBytes"}`.
+A book is `{"key","itemId","ebookItemId","title","author","timed":bool,"version","knowledgeVersion","sentences","size","images","imageBytes","readAlong"}`.
 `itemId` is the Audiobookshelf item, for books with and without audio. `timed` says that sentences carry audio times.
 `knowledgeVersion` is empty without knowledge. `version` changes whenever sentence numbers could have changed, and also
 when the audio times arrive. Knowledge survives the second case. If audiobook and e-book are separate items in
 Audiobookshelf, they appear here as one book with the id of the audiobook. `ebookItemId` is the other item then and empty otherwise. A user
 must be allowed to see both.
+
+`readAlong` is null without audio and otherwise `{"state","percent","secondsLeft"}`. It tells the app why the text does not
+follow the narration yet. `secondsLeft` is 0 if nobody knows.
+
+| State | Meaning |
+| --- | --- |
+| `ready` | The sentences carry audio times |
+| `running` | The audiobook is being transcribed |
+| `waiting` | It is on the list, another book comes first |
+| `paused`, `stopped` | An admin has paused the transcription, or the transcriber does not run |
+| `building` | The transcript is complete, the text with the times comes in a moment |
+| `failed` | It did not work. The setup page says why |
+| `off` | Nobody has chosen this book for transcription |
 
 In `ask`, `until` is the number of sentences the reader knows. The first `until` sentences may go to the provider, and the
 sentence with that number may not. At 0 nothing is known yet and the server refuses the question. At the number of all

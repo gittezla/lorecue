@@ -1,8 +1,10 @@
 package io.github.gittezla.lorecue.ui
 
+import android.os.SystemClock
 import android.text.format.Formatter
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -10,6 +12,8 @@ import io.github.gittezla.lorecue.R
 import io.github.gittezla.lorecue.core.Book
 import io.github.gittezla.lorecue.core.BookTimeline
 import io.github.gittezla.lorecue.core.Note
+import io.github.gittezla.lorecue.core.ReadAlong
+import io.github.gittezla.lorecue.core.ReadEntry
 import io.github.gittezla.lorecue.core.TimeText
 import io.github.gittezla.lorecue.download.Downloads
 
@@ -23,6 +27,10 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
     private var loadFailed = false
     private var fetching = false
     private var recap = false
+
+    /** Shown while the server still works on reading along. Asked again now and then as long as the page is visible. */
+    private val notice = FollowNotice(ctx)
+    private var askedAt = 0L
 
     private val moreButton = ctx.iconButton(R.drawable.ic_more, s(R.string.more)) { openMenu() }
     private val page = Page(ctx)
@@ -39,6 +47,8 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
     override fun onShow() {
         recap = entry?.let { lorecue.recapDue(it) } == true
         render()
+        askedAt = 0
+        askFollow()
         val b = book ?: return
         if (b.hasAudio && !b.hasDetail && !fetching) {
             fetching = true
@@ -54,6 +64,27 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
     override fun onDataChanged() {
         book = lorecue.db.book(itemId) ?: book
         render()
+    }
+
+    override fun onTick() {
+        if (entry?.followsLater == true) askFollow()
+    }
+
+    /** Asks the server how far reading along is. Once it is ready the text comes to the phone at once. */
+    private fun askFollow() {
+        val before = entry ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (book?.hasAudio != true || before.timed || (askedAt > 0 && now - askedAt < FollowNotice.ASK_MS)) return
+        askedAt = now
+        host.background({
+            lorecue.read.refreshList().also { if (entry?.timed == true) lorecue.read.prefetch(before.key) }
+        }) { reached ->
+            val after = entry
+            // Only the numbers change most of the time. Building the page again would swallow a tap
+            if (after?.timed != before.timed || after.readAlong?.state != before.readAlong?.state) render()
+            notice.show(after?.readAlong, reached)
+            if (after?.timed == true && before.followsLater && host.isCurrent(this)) host.toast(R.string.follow_ready)
+        }
     }
 
     private fun render() {
@@ -121,8 +152,10 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
         }
         if (text != null) {
             val read = ctx.button(s(if (!b.hasAudio && shelf.started) R.string.read_on else R.string.read), if (b.hasAudio) Kind.OUTLINED else Kind.FILLED, R.drawable.ic_book) { host.read(itemId) }
-            if (b.hasAudio && text.timed) {
-                val both = ctx.button(s(R.string.listen_and_read), Kind.OUTLINED, R.drawable.ic_follow) { host.listenAndRead(itemId) }
+            if (b.hasAudio && (text.timed || text.followsLater)) {
+                val both = ctx.button(s(R.string.listen_and_read), Kind.OUTLINED, R.drawable.ic_follow) {
+                    if (entry?.timed == true) host.listenAndRead(itemId) else host.explainFollow(itemId)
+                }
                 if (ctx.tight) {
                     add(read, top = 8)
                     add(both, top = 8)
@@ -130,14 +163,35 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
                     add(read, 0, WRAP, weight = 1f)
                     add(both, 0, WRAP, weight = 1.6f, start = 8)
                 }, top = 8)
+                if (!text.timed) followLater(text)
             } else {
                 add(read, top = if (b.hasAudio) 8 else 20)
-                if (b.hasAudio) add(ctx.text(s(R.string.text_without_times), Type.SMALL, R.color.ink_muted), top = 6)
+                val why = when (text.readAlong?.state) {
+                    ReadAlong.State.FAILED -> R.string.follow_failed
+                    ReadAlong.State.OFF -> R.string.follow_off
+                    else -> R.string.text_without_times
+                }
+                if (b.hasAudio) add(ctx.text(s(why), Type.SMALL, R.color.ink_muted), top = 6)
             }
         } else if (!b.hasAudio || b.ebook) {
             add(ctx.text(s(if (lorecue.hasLore) R.string.text_missing else R.string.text_needs_server), Type.LABEL, R.color.ink_muted), top = 16)
             if (!lorecue.hasLore) add(ctx.button(s(R.string.lore_server_set_up), Kind.OUTLINED) { host.open(LoreServerScreen(host)) }, WRAP, top = 8)
         }
+    }
+
+    /** Reading along takes a while to prepare. A tap says why. */
+    private fun LinearLayout.followLater(text: ReadEntry) {
+        notice.show(text.readAlong)
+        (notice.view.parent as? ViewGroup)?.removeView(notice.view)
+        add(ctx.column {
+            background = ctx.panel()
+            foreground = ctx.ripple()
+            clipToOutline = true
+            pad(16, 14)
+            add(ctx.text(s(R.string.follow_preparing), Type.LABEL_MEDIUM))
+            add(notice.view, top = 4)
+            setOnClickListener { host.explainFollow(itemId) }
+        }, top = 12)
     }
 
     private fun LinearLayout.download(b: Book) {

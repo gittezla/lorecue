@@ -17,8 +17,6 @@ import threading
 import time
 from pathlib import Path
 
-import numpy as np
-
 DATA = Path(os.environ.get("LORECUE_DATA") or "/data")
 LIBRARY = os.path.realpath(os.environ.get("LORECUE_LIBRARY") or "/library")
 MODEL = os.environ.get("WHISPER_MODEL") or "base"
@@ -69,7 +67,8 @@ def safe_path(path):
 
 def load(path, start, duration):
     """A stretch of an audio file as 16 kHz mono float32."""
-    import av
+    import av                                                    # not above, the health check runs every minute and needs neither
+    import numpy as np
     want, parts, have = int(duration * RATE), [], 0
     real = safe_path(path)
     try:
@@ -77,7 +76,7 @@ def load(path, start, duration):
             stream = f.streams.audio[0]
             if start > 0.5:
                 f.seek(int((start - 0.5) * av.time_base), backward=True)
-            resampler, skip = av.AudioResampler(format="s16", layout="mono", rate=RATE), None
+            resampler, skip = av.AudioResampler(format="s16", layout="mono", rate=RATE, threads=1), None
             for frame in itertools.chain(f.decode(stream), [None]):      # None gets the rest out of the resampler
                 at = float(frame.time or 0.0) if frame else 0.0
                 for r in resampler.resample(frame):
@@ -95,6 +94,8 @@ def load(path, start, duration):
         raise AudioError(f"The audio files cannot be read by user {os.getuid()}. Check their rights or set PUID and PGID.") from None
     except Exception as error:
         raise AudioError(f"An audio file is damaged, protected or of an unknown kind ({type(error).__name__}).", 6 * 3600) from None
+    resampler = None
+    gc.collect()                                                 # the resampler refers to itself, and with it memory and threads would stay
     audio = np.concatenate(parts)[:want] if parts else np.zeros(0, dtype=np.int16)
     return audio.astype(np.float32) / 32768
 

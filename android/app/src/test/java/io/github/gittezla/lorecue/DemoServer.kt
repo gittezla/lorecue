@@ -119,12 +119,16 @@ class DemoServer(covers: DemoCovers? = null) : AutoCloseable {
         }
     }
 
+    /** While this is set the server still works on reading along with [DemoText]. */
+    @Volatile
+    var readAlong: JSONObject? = null
+
     private fun texts(): JSONObject {
         fun book(key: String, item: String, title: String, author: String, timed: Boolean, knowledge: String, sentences: Int) =
             JSONObject().put("key", key).put("itemId", item).put("title", title).put("author", author).put("timed", timed).put("version", "v1").put("knowledgeVersion", knowledge)
                 .put("sentences", sentences).put("size", 200_000).put("images", 0).put("imageBytes", 0)
         return JSONObject().put("features", JSONObject().put("ask", true)).put("books", JSONArray(listOf(
-            book(DemoText.KEY, DemoText.ITEM, DemoText.TITLE, "Robert Louis Stevenson", true, "k1", DemoText.sentences.size),
+            book(DemoText.KEY, DemoText.ITEM, DemoText.TITLE, "Robert Louis Stevenson", readAlong == null, "k1", DemoText.sentences.size).apply { readAlong?.let { put("readAlong", it) } },
             book("frankenstein", "frankenstein", "Frankenstein", "Mary Shelley", false, "", DemoFrankenstein.start(25)),
         )))
     }

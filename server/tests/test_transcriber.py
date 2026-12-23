@@ -174,3 +174,19 @@ def test_health(worker, tmp_path):
     assert health() == 1
     worker.write_status()
     assert health() == 0
+
+
+def test_the_health_check_stays_small():
+    code = "import sys, transcriber; sys.exit(any(m in sys.modules for m in ('numpy', 'av', 'faster_whisper')))"
+    assert subprocess.run([sys.executable, "-B", "-c", code], cwd=Path(t.__file__).parent).returncode == 0
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/task"), reason="needs Linux")
+def test_reading_audio_leaves_no_threads_behind(tmp_path, monkeypatch):
+    monkeypatch.setattr(t, "LIBRARY", str(tmp_path))
+    path = tone(tmp_path / "a.wav", 20)
+    t.load(path, 0, 5)
+    before = len(os.listdir("/proc/self/task"))
+    for at in range(10):
+        assert len(t.load(path, at, 5)) == 5 * t.RATE
+    assert len(os.listdir("/proc/self/task")) <= before
