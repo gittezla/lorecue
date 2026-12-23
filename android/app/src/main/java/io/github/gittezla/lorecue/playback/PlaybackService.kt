@@ -654,7 +654,7 @@ class PlaybackService : MediaLibraryService() {
         val currentId = book?.id ?: lorecue.prefs.lastBookId
         var current = currentId.takeIf { it.isNotEmpty() }?.let { lorecue.db.book(it) }
         if (withChapters && current != null && !current.hasDetail) current = runCatching { lorecue.refreshBook(current.id) }.getOrDefault(current)
-        return CarTree.Data(books, progress, downloaded, current)
+        return CarTree.Data(books, progress, downloaded, current, lorecue.prefs.setAside)
     }
 
     /** An entry of the media library as Media3 and Android Auto expect it. */

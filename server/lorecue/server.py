@@ -78,11 +78,10 @@ class App:
         for key, b in self.library.books().items():
             meta = self.library.meta(key) or {}
             ready = bool(meta.get("version"))
-            parts, done = meta.get("chapters") or [], self.knowledge.done(key) if self.knowledge.version(key) else set()
-            chapters = [i for i, c in enumerate(parts) if not c["skip"] or i in done]
+            parts, done = meta.get("chapters") or [], self.knowledge.finished(key)
             row = {"key": key, "title": b["title"], "author": b["author"], "ready": ready, "problem": meta.get("problem") or "",
                    "audio": bool(b["audio"]), "timed": bool(meta.get("timed")), "transcript": "none", "progress": 0,
-                   "chapters": len(chapters), "known": len(done), "leftOut": len([i for i, c in enumerate(parts) if c["skip"] and c["characters"] and i not in done]),
+                   "chapters": self.story_parts(parts, done), "known": len(done), "leftOut": len([i for i, c in enumerate(parts) if c["skip"] and c["characters"] and i not in done]),
                    "paired": self.library.pairs.get(key) or "", "manual": key in self.settings.get("pairs")}
             if b["audio"]:
                 row["transcript"], row["progress"], problem = self.transcript_state(key, b, status, choices)
@@ -128,6 +127,31 @@ class App:
             elif state == "running" and status.get("state") == "working":
                 left = int(status["job"].get("secondsLeft") or 0)
         return {"state": state, "percent": int(percent), "secondsLeft": left}
+
+    @staticmethod
+    def story_parts(parts, done):
+        """The number of chapters that belong to the story. A part that looks like front matter counts once it has been read."""
+        return sum(1 for i, c in enumerate(parts) if not c["skip"] or i in done)
+
+    def summaries(self, key, meta, job, admin):
+        """How far the summaries of a book are, for the app. Only an admin learns why something stopped."""
+        done = self.knowledge.finished(key)
+        chapters, known, state, message = self.story_parts(meta["chapters"], done), len(done), "", ""
+        if job and job["state"] in ("waiting", "running"):
+            state = job["state"]
+        elif known >= chapters:
+            state = "complete" if known else "none"
+        elif job and job["state"] in ("failed", "budget"):
+            state, message = job["state"], job["message"] if admin else ""
+        else:
+            state = "part" if known else "none"
+        return {"state": state, "done": known, "chapters": chapters, "message": message, "job": job["id"] if job and admin else ""}
+
+    def may_start(self, admin):
+        """What this user can do about missing summaries. "start" them, "setup" a provider first, or nothing."""
+        if not admin:
+            return ""
+        return "start" if self.client.chosen("read")[0] else "setup"
 
     def state(self):
         library, settings = self.library, self.settings
@@ -370,15 +394,17 @@ class Handler(BaseHTTPRequestHandler):
     def books(self):
         user, app, out = self.reader(), self.app, []
         status, choices = app.library.transcriber(), app.settings.get("transcribe")
+        jobs = {j["key"]: j for j in app.reader.list()}
         for key, b in app.library.books().items():
             meta = app.library.ready(key)
             if meta and app.auth.may_see(user, b["needs"]):
                 out.append({"key": key, "itemId": key, "ebookItemId": next(iter(b["needs"] - {key}), ""), "title": b["title"], "author": b["author"], "timed": meta["timed"],
                             "version": meta["version"], "knowledgeVersion": app.knowledge.version(key), "sentences": meta["sentences"],
                             "size": meta["size"], "images": len(meta["images"]), "imageBytes": meta["imageBytes"],
-                            "readAlong": app.read_along(key, b, meta, status, choices)})
+                            "readAlong": app.read_along(key, b, meta, status, choices),
+                            "summaries": app.summaries(key, meta, jobs.get(key), user.admin)})
         out.sort(key=lambda b: b["title"].casefold())
-        self.reply({"books": out, "features": {"ask": app.asker.available()}})
+        self.reply({"books": out, "features": {"ask": app.asker.available(), "summaries": app.may_start(user.admin)}})
 
     def text(self, key):
         self.book(key, self.reader())

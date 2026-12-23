@@ -17,6 +17,7 @@ import io.github.gittezla.lorecue.core.ReadEntry
 import io.github.gittezla.lorecue.core.Recap
 import io.github.gittezla.lorecue.core.Recorder
 import io.github.gittezla.lorecue.core.SyncEngine
+import io.github.gittezla.lorecue.core.SummaryAccess
 import io.github.gittezla.lorecue.data.BookChat
 import io.github.gittezla.lorecue.data.Db
 import io.github.gittezla.lorecue.data.Prefs
@@ -50,7 +51,10 @@ class Lorecue private constructor(val app: Context) {
     val api = AbsApi({ prefs.serverUrl }, TokenVault(app), ::deviceInfo, { prefs.loreUrl }) { db.book(it) }
     val lore = LoreApi({ prefs.loreUrl }, api)
 
-    val read = ReadStore(app, { lore.books() }, { lore.book(it) }, { key, index -> lore.image(key, index) }, { lore.knowledge(it) }) { prefs.canAsk = it }
+    val read = ReadStore(app, { lore.books() }, { lore.book(it) }, { key, index -> lore.image(key, index) }, { lore.knowledge(it) }) {
+        prefs.canAsk = it.ask
+        prefs.summaryAccess = it.summaries
+    }
 
     /** Fetches the texts of all books when the user asks for it. */
     val texts = TextLoader(read, { downloads.usable() }, { work -> Thread(work, "lorecue-texts").start() }, { main.post(it) })
@@ -186,6 +190,7 @@ class Lorecue private constructor(val app: Context) {
         backup.reset()
         prefs.loreUrl = address
         prefs.canAsk = false
+        prefs.summaryAccess = SummaryAccess.NONE
         if (address.isNotEmpty()) refreshTexts(0)
     }
 

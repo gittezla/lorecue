@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
+import io.github.gittezla.lorecue.core.SummaryAccess
 import io.github.gittezla.lorecue.net.TokenStore
 import io.github.gittezla.lorecue.net.Tokens
 import org.json.JSONObject
@@ -39,6 +40,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("canAsk", false)
         set(value) = sp.edit { putBoolean("canAsk", value) }
 
+    /** What this user can do about missing summaries, as the Lorecue server said last time. */
+    var summaryAccess: SummaryAccess
+        get() = SummaryAccess.entries.firstOrNull { it.name == sp.getString("summaryAccess", "") } ?: SummaryAccess.NONE
+        set(value) = sp.edit { putString("summaryAccess", value.name) }
+
     /** Light, dark or like the phone, see [Theme]. */
     var theme: Theme
         get() = Theme.entries.firstOrNull { it.key == sp.getString("theme", "") } ?: Theme.SYSTEM
@@ -72,6 +78,12 @@ class Prefs(context: Context) {
     var filter: String
         get() = sp.getString("filter", "all").orEmpty()
         set(value) = sp.edit { putString("filter", value) }
+
+    /** Books the user took out of "Continue", and when. They come back when they are used again after that. */
+    val setAside: Map<String, Long>
+        get() = sp.all.entries.filter { it.key.startsWith(ASIDE) }.associate { it.key.removePrefix(ASIDE) to (it.value as? Long ?: 0L) }
+
+    fun setAside(itemId: String, at: Long) = sp.edit { putLong(ASIDE + itemId, at) }
 
     var libraryLoadedAt: Long
         get() = sp.getLong("libraryLoadedAt", 0)
@@ -118,6 +130,12 @@ class Prefs(context: Context) {
         remove("statsLoadedAt")
         remove("setupDone")
         remove("canAsk")
+        remove("summaryAccess")
+        setAside.keys.forEach { remove(ASIDE + it) }
+    }
+
+    private companion object {
+        const val ASIDE = "aside."
     }
 }
 

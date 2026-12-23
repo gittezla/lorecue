@@ -139,6 +139,13 @@ class ShelfTest {
     fun continueHasListeningAndReading() = assertEquals(listOf("a", "c"), Shelf.started(books).map { it.book.id })
 
     @Test
+    fun booksCanBeTakenOutOfContinue() {
+        val used = books.associate { it.book.id to it.usedAt }
+        assertEquals(listOf("c"), Shelf.started(books, mapOf("a" to used.getValue("a"))).map { it.book.id })
+        assertEquals("used again", listOf("a", "c"), Shelf.started(books, mapOf("a" to used.getValue("a") - 1)).map { it.book.id })
+    }
+
+    @Test
     fun anAudiobookCountsByListeningAndAnEbookByReading() {
         val audio = Book("a", "lib", "T", "A", "", "", 1000.0, 0)
         val heard = ShelfBook.of(audio, LocalProgress("a", time = 250.0, updatedAt = 5), null, ReadMark(3, 9))

@@ -33,15 +33,15 @@ Trouble with the key of an AI provider is never a 401, because the app would tak
 
 | Call | What |
 | --- | --- |
-| `GET /ping` | `{"service":"lorecue","version":"0.4.0","api":1}`, no sign-in |
-| `GET /v1/books` | `{"books":[Book],"features":{"ask":true}}` |
+| `GET /ping` | `{"service":"lorecue","version":"0.5.0","api":1}`, no sign-in |
+| `GET /v1/books` | `{"books":[Book],"features":{"ask":true,"summaries":"start"}}` |
 | `GET /v1/books/{key}/text` | Text |
 | `GET /v1/books/{key}/images/{n}` | image file |
 | `GET /v1/books/{key}/knowledge` | Knowledge, 404 if there is none |
 | `POST /v1/books/{key}/ask` | body `{"question","until","version","history":[{"question","answer","until"}]}` → `{"answer","chapter"}` |
 | `GET /v1/backup` / `POST /v1/backup` | bookmarks, reading positions and chats of this user, `{"device","data"}`, one version a day, 14 days |
 
-A book is `{"key","itemId","ebookItemId","title","author","timed":bool,"version","knowledgeVersion","sentences","size","images","imageBytes","readAlong"}`.
+A book is `{"key","itemId","ebookItemId","title","author","timed":bool,"version","knowledgeVersion","sentences","size","images","imageBytes","readAlong","summaries"}`.
 `itemId` is the Audiobookshelf item, for books with and without audio. `timed` says that sentences carry audio times.
 `knowledgeVersion` is empty without knowledge. `version` changes whenever sentence numbers could have changed, and also
 when the audio times arrive. Knowledge survives the second case. If audiobook and e-book are separate items in
@@ -60,6 +60,24 @@ follow the narration yet. `secondsLeft` is 0 if nobody knows.
 | `building` | The transcript is complete, the text with the times comes in a moment |
 | `failed` | It did not work. The setup page says why |
 | `off` | Nobody has chosen this book for transcription |
+
+`summaries` is `{"state","done","chapters","message","job"}`. `done` and `chapters` count the parts of the story and leave out
+things such as a glossary. `message` says why a job ended, and `job` is the id for stopping it. Only an admin gets these two,
+for everybody else they are empty.
+
+| State | Meaning |
+| --- | --- |
+| `none` | There is nothing yet |
+| `waiting` | Another book is read first |
+| `running` | An AI provider is reading the book |
+| `part` | Some chapters are done and nobody is working on the rest |
+| `budget` | The budget did not reach to the end |
+| `failed` | The last job ended with a problem |
+| `complete` | Every chapter of the story is done |
+
+`summaries` in `features` says what this user can do about it. `start` means that the calls under
+[Making knowledge](#making-knowledge) that need an admin are open to them. `setup` is an admin of a server without an AI provider,
+and empty is everybody else.
 
 In `ask`, `until` is the number of sentences the reader knows. The first `until` sentences may go to the provider, and the
 sentence with that number may not. At 0 nothing is known yet and the server refuses the question. At the number of all
@@ -143,7 +161,7 @@ Reading a book with the configured API key costs money, so these calls need an a
 
 | Call | What |
 | --- | --- |
-| `GET /v1/jobs/estimate?key=…` | `{"inputTokens","outputTokens","usd","model","note","leftOut":[{"index","title","characters","reason"}]}` |
+| `GET /v1/jobs/estimate?key=…` | `{"chapters","inputTokens","outputTokens","usd","model","providerName","note","leftOut":[{"index","title","characters","reason"}]}` |
 | `POST /v1/jobs` | body `{"key","budget","include":[index]}`. `include` names parts from `leftOut` that should be read as well |
 | `GET /v1/jobs` | progress and cost so far |
 | `DELETE /v1/jobs/{id}` | stop |

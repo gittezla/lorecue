@@ -59,6 +59,12 @@
       </div>
       <dl id="figures" class="figures"></dl>
       <div class="card">
+        <h2>Summaries and characters</h2>
+        <p id="story-line" class="muted"></p>
+        <div id="story-jobs"></div>
+        <p id="story-buttons" class="buttons"></p>
+      </div>
+      <div class="card">
         <h2>Status</h2>
         <ul id="checks" class="checks"></ul>
       </div>
@@ -85,13 +91,14 @@
           <option value="all">All books</option>
           <option value="timed">Ready to read along</option>
           <option value="open">Not transcribed yet</option>
-          <option value="known">With knowledge</option>
+          <option value="known">With summaries</option>
+          <option value="unknown">Without summaries</option>
           <option value="problem">With a problem</option>
         </select>
         <span id="count" class="muted"></span>
       </div>
       <table>
-        <thead><tr><th>Book</th><th>Read along</th><th>Knowledge</th><th><span class="hidden">Details</span></th></tr></thead>
+        <thead><tr><th>Book</th><th>Read along</th><th>Summaries</th><th><span class="hidden">Details</span></th></tr></thead>
         <tbody id="book-list"></tbody>
       </table>
       <p id="no-books" class="muted" hidden></p>
@@ -190,7 +197,7 @@
   <h3>Read along</h3>
   <p id="book-transcript"></p>
   <p id="book-transcript-buttons" class="buttons"></p>
-  <h3>Knowledge</h3>
+  <h3>Summaries and characters</h3>
   <p id="book-knowledge"></p>
   <p id="book-estimate" class="muted"></p>
   <div id="book-left-out" hidden>

@@ -26,6 +26,8 @@ data class ReadEntry(
     val ebookItemId: String = "",
     /** null without audio, and with a server that does not tell. */
     val readAlong: ReadAlong? = null,
+    /** null with a server that does not tell. */
+    val summaries: Summaries? = null,
 ) {
     /** The text does not follow the narration yet, but it will. */
     val followsLater: Boolean get() = !timed && readAlong?.coming == true
@@ -37,6 +39,26 @@ data class ReadAlong(val state: State, val percent: Int = 0, val secondsLeft: In
 
     /** It is on its way and will be ready without anybody doing something in the app. */
     val coming: Boolean get() = state in setOf(State.RUNNING, State.WAITING, State.PAUSED, State.STOPPED, State.BUILDING)
+}
+
+/** How far the summaries and characters of a book are. [message] and [job] are only there for an admin. */
+data class Summaries(val state: State, val done: Int = 0, val chapters: Int = 0, val message: String = "", val job: String = "") {
+    /** [PART] is a book that was started and is not worked on. [BUDGET] and [FAILED] say why that is. */
+    enum class State { NONE, WAITING, RUNNING, PART, BUDGET, FAILED, COMPLETE }
+
+    val active: Boolean get() = state == State.WAITING || state == State.RUNNING
+}
+
+/** What the signed-in user can do about missing summaries. For [SETUP] the server needs an AI provider first. */
+enum class SummaryAccess { NONE, SETUP, START }
+
+/** What the Lorecue server offers this user. */
+data class ServerFeatures(val ask: Boolean = false, val summaries: SummaryAccess = SummaryAccess.NONE)
+
+/** What it would cost to have the rest of a book read. [usd] is null if no price is known for the [model]. */
+data class SummaryEstimate(val usd: Double?, val tokens: Long, val model: String, val provider: String, val chapters: Int, val leftOut: Int) {
+    /** Enough room for a guess that can be off by half. In US dollars, or in tokens without a price. */
+    val budget: Double get() = if (usd != null) maxOf(0.5, usd * 1.5) else tokens * 1.5
 }
 
 /** An image in the text, width and height in pixels. */

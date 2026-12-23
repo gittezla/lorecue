@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const number = new Intl.NumberFormat("en");
 const PAGE = 100;
 const TABS = ["overview", "books", "ai", "connection"];
-let state = null, tab = "", opened = "", shown = PAGE, timer = 0, estimate = null;
+let state = null, tab = "", opened = "", shown = PAGE, timer = 0, estimate = null, asking = "";
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -129,6 +129,25 @@ async function begin() {
 
 // -- overview
 
+const STORY = "An AI reads the book chapter by chapter. The app then shows summaries, characters and places, and never more than you have read or heard.";
+
+// A provider with a key, so that the server can read books by itself
+function canRead() {
+  const p = state.settings.provider;
+  return p === "custom" ? !!state.settings.customUrl : !!(p && state.keys[p + "_api_key"]);
+}
+
+function drawStory(known) {
+  const jobs = state.jobs.filter(j => j.state === "waiting" || j.state === "running"), ready = state.books.filter(b => b.ready), can = canRead();
+  if (!changed("story", known, jobs, ready.length, can)) return;
+  $("story-line").textContent = STORY + (known ? " " + plural(known, "book has", "books have") + " them so far." : " No book has them yet.")
+    + (can ? "" : " This is optional and needs an API key, or a coding agent with the Lorecue skill.");
+  $("story-jobs").replaceChildren(...jobs.map(j => el("div", {}, el("p", {}, j.title, el("br"), el("span", { className: "muted", textContent: jobLine(j) })),
+    el("progress", { max: j.chapters, value: j.done }))));
+  const choose = el("button", { type: "button", className: can ? "primary" : "", textContent: "Choose a book", onclick: () => { $("show").value = "unknown"; shown = PAGE; drawBooks(); open("books"); } });
+  $("story-buttons").replaceChildren(...[can ? "" : go("Set it up", "ai", true), ready.length ? choose : ""].filter(Boolean));
+}
+
 // kind is good, busy, bad or off. The colour of the dot only repeats what the text says
 function dot(kind) {
   return el("span", { className: "dot " + kind });
@@ -141,6 +160,7 @@ function go(text, name, primary) {
 function drawOverview() {
   const { scan, books, alone, transcriber: t, settings: s } = state, keyed = !!state.keys.audiobookshelf_api_key;
   const both = books.filter(b => b.audio).length, timed = books.filter(b => b.timed).length, known = books.filter(b => b.known > 0).length;
+  drawStory(known);
   const audiobooks = both + alone.length, problems = books.filter(b => b.problem).length;
   if (!changed("overview", scan, keyed, both, timed, known, audiobooks, problems, t.alive, t.state, t.message, t.job && t.job.title, s.provider, s.askEnabled, state.keys)) return;
 
@@ -157,7 +177,7 @@ function drawOverview() {
     el("div", {}, el("strong", { textContent: title }), done ? el("span", { className: "hidden", textContent: ", done" }) : "",
       i === next ? el("p", { className: "muted", textContent: text }) : "", i === next ? el("p", {}, action()) : ""))));
 
-  $("figures").replaceChildren(...[["Audiobooks", audiobooks], ["With an EPUB", both], ["Ready to read along", timed], ["With knowledge", known]]
+  $("figures").replaceChildren(...[["Audiobooks", audiobooks], ["With an EPUB", both], ["Ready to read along", timed], ["With summaries", known]]
     .map(([name, value]) => el("div", { className: "card" }, el("dt", { textContent: name }), el("dd", { textContent: number.format(value) }))));
 
   $("own-address").textContent = location.origin;
@@ -205,19 +225,20 @@ function readAlong(b) {
   return [dot("off"), "Not transcribed"];
 }
 
-function knowledge(b) {
-  if (!b.ready) return "";
-  if (b.job === "running") return "Being read, " + b.known + " of " + b.chapters;
-  if (b.job === "waiting") return "Waiting";
-  if (!b.known) return "None";
-  return b.known >= b.chapters ? "Complete" : b.known + " of " + b.chapters + " chapters";
+function summaries(b) {
+  if (!b.ready) return [];
+  if (b.job === "running") return [dot("busy"), "Being made, " + b.known + " of " + b.chapters, el("progress", { max: b.chapters, value: b.known })];
+  if (b.job === "waiting") return [dot("busy"), "Waiting"];
+  if (b.known >= b.chapters && b.known) return [dot("good"), "Complete"];
+  const text = b.known ? "Continue" : "Create";
+  return [b.known ? b.known + " of " + b.chapters + " chapters " : "", el("button", { type: "button", className: "link", textContent: text, ariaLabel: text + " the summaries of " + b.title, onclick: () => openBook(b.key, true) })];
 }
 
 function wanted(b) {
   const text = $("search").value.trim().toLowerCase(), show = $("show").value;
   if (text && !(b.title + " " + b.author).toLowerCase().includes(text)) return false;
   return show === "all" || show === "timed" && b.timed || show === "open" && b.audio && b.ready && b.transcript !== "ready"
-    || show === "known" && b.known > 0 || show === "problem" && !!b.problem;
+    || show === "known" && b.known > 0 || show === "unknown" && b.ready && b.known < b.chapters || show === "problem" && !!b.problem;
 }
 
 function drawBooks() {
@@ -232,7 +253,7 @@ function drawBooks() {
   $("count").textContent = plural(found.length, "book", "books");
   if (changed("list", found.slice(0, shown))) $("book-list").replaceChildren(...found.slice(0, shown).map(b => el("tr", {},
     el("td", {}, el("div", { className: "with-cover" }, cover(b), el("div", {}, b.title, el("small", { textContent: b.author }), b.problem ? el("small", { className: "error", textContent: b.problem }) : ""))),
-    el("td", {}, ...readAlong(b)), el("td", {}, knowledge(b)),
+    el("td", {}, ...readAlong(b)), el("td", {}, ...summaries(b)),
     el("td", {}, el("button", { type: "button", className: "link", textContent: "Details", ariaLabel: "Details of " + b.title, onclick: () => openBook(b.key) })))));
   $("more").hidden = found.length <= shown;
   $("no-books").hidden = found.length > 0;
@@ -265,7 +286,8 @@ $("transcribe-all").onchange = e => act(e.target, () => call("POST", "settings",
 
 // -- one book
 
-function openBook(key) {
+// story goes straight to the summaries and asks for the estimate
+function openBook(key, story) {
   opened = key;
   estimate = null;
   delete last.book;
@@ -273,6 +295,9 @@ function openBook(key) {
   $("budget").value = "";
   drawBook();
   $("book").showModal();
+  if (!story) return;
+  $("book-knowledge").scrollIntoView({ block: "center" });
+  if (canRead()) askEstimate();
 }
 
 function button(text, work, done, primary) {
@@ -286,7 +311,7 @@ function drawBook() {
   $("book-author").textContent = b.author;
   $("book-problem").textContent = b.problem;
   const job = state.jobs.find(j => j.key === b.key), active = job && (job.state === "running" || job.state === "waiting");
-  if (!changed("book", b, job, estimate)) return;
+  if (!changed("book", b, job, estimate, asking, canRead())) return;
   const transcribe = (on, again) => () => call("POST", "transcribe", { key: b.key, on, again });
   const buttons = [];
   let line = "This book has no audio. The app shows it as an e-book.";
@@ -302,12 +327,17 @@ function drawBook() {
   $("book-transcript").textContent = line;
   $("book-transcript-buttons").replaceChildren(...buttons);
 
-  $("book-knowledge").textContent = !b.ready ? "The text is not ready yet." : b.known + " of " + b.chapters + " chapters have summaries, characters and places.";
+  const missing = b.ready && b.known < b.chapters, can = canRead();
+  $("book-knowledge").textContent = !b.ready ? "The text is not ready yet." : !b.known ? "This book has none yet. " + STORY
+    : b.known >= b.chapters ? "All " + b.chapters + " chapters are done." : b.known + " of " + b.chapters + " chapters are done.";
   const more = [];
   if (active) more.push(button("Stop reading", () => call("POST", "stop", { id: job.id })));
-  else if (b.ready && (b.known < b.chapters || b.leftOut)) more.push(el("button", { type: "button", textContent: "Estimate the cost of reading it with AI", onclick: askEstimate }));
-  if (b.known && !active) more.push(el("button", { type: "button", textContent: "Remove the knowledge", onclick: e => {
-    if (confirm("Remove the knowledge about " + b.title + "? Reading it again costs money or plan usage.")) act(e.target, () => call("POST", "forget", { key: b.key }));
+  else if (missing && !can) more.push(el("button", { type: "button", className: "primary", textContent: "Enter an API key", onclick: () => { $("book").close(); open("ai"); } }));
+  else if (can && !(estimate && estimate.key === b.key) && (missing || b.ready && b.leftOut)) {
+    more.push(el("button", { type: "button", className: missing ? "primary" : "", textContent: missing ? b.known ? "Continue" : "Create summaries" : "Read the parts that were left out", onclick: () => askEstimate() }));
+  }
+  if (b.known && !active) more.push(el("button", { type: "button", textContent: "Remove the summaries", onclick: e => {
+    if (confirm("Remove the summaries, characters and places of " + b.title + "? Making them again costs money or plan usage.")) act(e.target, () => call("POST", "forget", { key: b.key }));
   } }));
   $("book-knowledge-buttons").replaceChildren(...more);
   const asked = estimate && !active && estimate.key === b.key;
@@ -315,7 +345,9 @@ function drawBook() {
   $("book-left-out").hidden = !asked || !estimate.leftOut.length;
   $("left-out-list").replaceChildren(...(asked ? estimate.leftOut.map(c => el("label", { className: "check" },
     el("input", { type: "checkbox", value: c.index }), " " + c.title + ", " + number.format(c.characters) + " characters, " + c.reason)) : []));
-  $("book-estimate").textContent = active ? jobLine(job) : estimate && estimate.key === b.key ? estimateLine() : "";
+  $("book-estimate").textContent = active ? jobLine(job) : asked ? estimateLine()
+    : asking === b.key ? "Working out what it would cost." : missing && !can ? "The other way is a coding agent with your own plan, such as Claude Code or Codex. The page AI has the token for it."
+    : job && job.message && missing ? job.message : "";
 
   $("book-pair").hidden = !b.paired;
   if (b.paired) $("book-pair-line").textContent = "The text comes from another item in your library with the same title" + (b.manual ? ", chosen by you." : " and author.");
@@ -330,21 +362,23 @@ function estimateLine() {
   return cost + "Roughly " + rounded(estimate.inputTokens) + " input and " + rounded(estimate.outputTokens) + " output tokens with " + estimate.model + ". " + estimate.note;
 }
 
-async function askEstimate(event) {
-  const key = opened;
-  event.target.disabled = true;
+async function askEstimate() {
+  const key = asking = opened;
   $("book-error").textContent = "";
+  drawBook();
   try {
-    estimate = { ...await call("GET", "estimate?key=" + encodeURIComponent(key)), key };
+    const found = await call("GET", "estimate?key=" + encodeURIComponent(key));
+    if (opened !== key) return;
+    estimate = { ...found, key };
     const usd = estimate.usd !== null;
     $("budget-label").textContent = usd ? "Budget in US dollars" : "Budget in tokens";
     $("budget").step = usd ? "0.1" : "10000";
     $("budget").value = usd ? Math.max(0.5, estimate.usd * 1.5).toFixed(2) : Math.round((estimate.inputTokens + estimate.outputTokens) * 1.5);
-    drawBook();
   } catch (error) {
-    $("book-error").textContent = error.message;
+    if (opened === key) $("book-error").textContent = error.message;
   } finally {
-    event.target.disabled = false;
+    if (asking === key) asking = "";
+    if (opened) drawBook();
   }
 }
 
@@ -379,7 +413,7 @@ function drawAi() {
     const active = j.state === "waiting" || j.state === "running";
     return el("div", { className: "line" }, el("p", {}, j.title, el("br"), el("span", { className: "muted", textContent: jobLine(j) + (j.message ? ". " + j.message : "") })),
       active ? button("Stop", () => call("POST", "stop", { id: j.id })) : "");
-  }) : [el("p", { className: "muted", textContent: "No book has been read yet. Open the details of a book to start." })]));
+  }) : [el("p", { className: "muted", textContent: "No book has been read yet. Choose one under Books to start." })]));
 }
 
 function modelFields() {

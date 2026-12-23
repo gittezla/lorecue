@@ -175,6 +175,23 @@ class ScreenshotTest {
         rig.save("book-preparing-window")
         rig.tap("OK", checkNotNull(rig.dialog()))
         rig.server.readAlong = null
+        rig.server.summaryAccess = "start"
+        rig.server.summaries = JSONObject().put("state", "none").put("done", 0).put("chapters", 10)
+        rig.lorecue.read.refreshList()
+        rig.open { BookScreen(it, DemoText.ITEM) }
+        rig.scrollTo("About this book")
+        rig.save("book-no-summaries")
+        rig.tap("Create summaries and characters")
+        rig.waitFor("The estimate") { rig.texts(checkNotNull(rig.dialog())).any { "$0.84" in it } }
+        rig.save("book-summaries-window")
+        rig.tap("Cancel", checkNotNull(rig.dialog()))
+        rig.server.summaries = JSONObject().put("state", "running").put("done", 4).put("chapters", 10).put("job", "job-1")
+        rig.lorecue.read.refreshList()
+        rig.open { BookScreen(it, DemoText.ITEM) }
+        rig.scrollTo("About this book")
+        rig.save("book-summaries-running")
+        rig.server.summaries = null
+        rig.lorecue.read.refreshList()
         rig.lorecue.prefs.serverUrl = "https://books.example.com"
         rig.lorecue.prefs.loreUrl = "https://lorecue.example.com"
         rig.open { SettingsScreen(it) }

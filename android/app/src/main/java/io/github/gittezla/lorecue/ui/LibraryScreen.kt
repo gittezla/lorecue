@@ -229,7 +229,7 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
     private fun reload() = host.background({
         runCatching {
             val all = Shelf.load(lorecue)
-            all to Shelf.started(all).mapIndexed { i, b -> Row.Continue(b, Shelf.where(ctx, lorecue, b), i == 0) }
+            all to Shelf.started(all, lorecue.prefs.setAside).mapIndexed { i, b -> Row.Continue(b, Shelf.where(ctx, lorecue, b), i == 0) }
         }.onFailure { lorecue.log("The library could not be read, ${it.javaClass.simpleName}") }.getOrNull()
     }) { result ->
         if (result != null) {
@@ -271,17 +271,26 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
 
     private fun open(book: Book) = host.open(BookScreen(host, book.id))
 
-    /** Long press on a book: mark it as finished or set it back to the start. */
-    private fun bookMenu(anchor: View, item: ShelfBook): Boolean {
-        if (!item.book.hasAudio) return false
+    /** Long press on a book: mark it as finished, set it back to the start, or take it out of "Continue". */
+    private fun bookMenu(anchor: View, item: ShelfBook, continued: Boolean = false): Boolean {
+        if (!item.book.hasAudio && !continued) return false
         val menu = PopupMenu(ctx, anchor)
-        menu.menu.add(if (item.finished) R.string.mark_unfinished else R.string.mark_finished)
+        if (continued) menu.menu.add(0, SET_ASIDE, 0, R.string.continue_remove)
+        if (item.book.hasAudio) menu.menu.add(0, FINISH, 1, if (item.finished) R.string.mark_unfinished else R.string.mark_finished)
         menu.setOnMenuItemClickListener {
-            host.toggleFinished(item.book, item.finished)
+            if (it.itemId == SET_ASIDE) setAside(item) else host.toggleFinished(item.book, item.finished)
             true
         }
         menu.show()
         return true
+    }
+
+    /** Only the list on this phone changes. Positions, bookmarks and downloads stay, and the server is not told. */
+    private fun setAside(item: ShelfBook) {
+        // The clock of the server may be ahead of the one of the phone
+        lorecue.prefs.setAside(item.book.id, maxOf(System.currentTimeMillis(), item.usedAt))
+        host.toast(R.string.continue_removed)
+        reload()
     }
 
     // ---- Rows ----
@@ -357,7 +366,7 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
             if (large) play.background = ctx.round(R.color.accent)
             row.add(play, ctx.dp(TOUCH), ctx.dp(TOUCH))
             row.setOnClickListener { item?.let { open(it.book) } }
-            row.setOnLongClickListener { v -> item?.let { bookMenu(v, it) } == true }
+            row.setOnLongClickListener { v -> item?.let { bookMenu(v, it, continued = true) } == true }
         }
 
         fun bind(r: Row.Continue) {
@@ -458,6 +467,8 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
     private companion object {
         /** Width of a cover with its margins in dp. */
         const val CELL = 112
+        const val SET_ASIDE = 1
+        const val FINISH = 2
     }
 }
 

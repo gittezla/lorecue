@@ -89,6 +89,8 @@
     <string name="library_loading">Loading your library</string>
     <string name="library_empty">There are no books in this library yet.</string>
     <string name="continue_title">Continue</string>
+    <string name="continue_remove">Remove from Continue</string>
+    <string name="continue_removed">Removed from Continue. Your position stays, and the book is back once you go on with it.</string>
     <string name="continue_listening">Continue listening</string>
     <string name="all_books">All books</string>
     <string name="series">Series</string>
@@ -177,8 +179,47 @@
     <string name="download_remove_text">The files are deleted from this phone. The book stays on your server and your position is kept.</string>
     <string name="about_this_book">About this book</string>
     <string name="spoiler_note">Only what you have read or heard so far. Later chapters stay hidden.</string>
-    <string name="no_knowledge">There is no book knowledge for this book yet.</string>
-    <string name="no_knowledge_ask">There are no summaries for this book yet, but you can ask about what you have read.</string>
+    <string name="no_knowledge">There are no summaries for this book yet. Whoever runs the Lorecue server can have them made.</string>
+    <string name="no_knowledge_ask">There are no summaries for this book yet. Whoever runs the Lorecue server can have them made. You can already ask about what you have read.</string>
+    <string name="ask_already">You can already ask about what you have read.</string>
+    <plurals name="summaries_chapters">
+        <item quantity="one">%1$d chapter</item>
+        <item quantity="other">%1$d chapters</item>
+    </plurals>
+    <plurals name="summaries_left_out">
+        <item quantity="one">%1$d part does not look like part of the story and is left out. You can include it on the setup page of the server.</item>
+        <item quantity="other">%1$d parts do not look like part of the story and are left out. You can include them on the setup page of the server.</item>
+    </plurals>
+    <string name="summaries_make">Create summaries and characters</string>
+    <string name="summaries_make_text">An AI reads the book on your server. You only see what you have read or heard yourself.</string>
+    <string name="summaries_go_on">Continue with the summaries</string>
+    <plurals name="summaries_done">
+        <item quantity="one">%1$d of %2$d chapter done</item>
+        <item quantity="other">%1$d of %2$d chapters done</item>
+    </plurals>
+    <plurals name="summaries_budget">
+        <item quantity="one">The budget is used up, %1$d of %2$d chapter is done</item>
+        <item quantity="other">The budget is used up, %1$d of %2$d chapters are done</item>
+    </plurals>
+    <string name="summaries_failed">Something went wrong last time</string>
+    <string name="summaries_coming">Summaries are being made</string>
+    <string name="summaries_why">The server sends the book to %1$s, one chapter after the other, and keeps the summaries, characters and places. This costs money on the account the key belongs to. It takes a while, and you can close the app in the meantime.</string>
+    <string name="summaries_counting">Working out what it would cost</string>
+    <string name="summaries_price">About %1$s for %2$s with %3$s. This is a rough guess, it can be half or twice as much.</string>
+    <string name="summaries_tokens">About %1$s tokens for %2$s with %3$s. No price is known for this model, and this is a rough guess.</string>
+    <string name="summaries_limit">Budget in US dollars</string>
+    <string name="summaries_limit_tokens">Budget in tokens</string>
+    <string name="summaries_limit_text">No chapter is started that would no longer fit into the budget.</string>
+    <string name="summaries_limit_wrong">Enter an amount above zero.</string>
+    <string name="summaries_start">Start</string>
+    <string name="summaries_started">Started. The first chapters appear in a few minutes.</string>
+    <string name="summaries_no_key">Your Lorecue server needs an AI for this. You can enter an API key on its setup page. A coding agent such as Claude Code or Codex can do it as well, with your own plan and the Lorecue skill.</string>
+    <string name="summaries_setup">Open the setup page</string>
+    <string name="summaries_stop_title">Stop making summaries?</string>
+    <string name="summaries_stop_text">The chapters that are done stay, and you can continue later.</string>
+    <string name="summaries_stop">Stop</string>
+    <string name="summaries_keep">Keep going</string>
+    <string name="no_browser">There is no browser on this phone.</string>
     <string name="story_so_far">Story so far</string>
     <string name="characters">Characters</string>
     <string name="places_and_terms">Places and terms</string>

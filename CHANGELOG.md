@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- A book without summaries now says so, and an admin can have them made right there in the app. It shows what that would cost, asks for a budget and shows the progress
+- The setup page offers the same on the overview and next to every book
+- Press and hold a book under Continue to take it out of that list. Your position stays, and the book is back once you go on with it. This works for Android Auto too
+
 ## 0.4.0
 
 - After signing in, you can go straight to your library. Search is visible above the books.

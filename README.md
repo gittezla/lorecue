@@ -54,8 +54,8 @@ Somebody has to read the book first, and that is an AI. There are two ways, and 
 
 ### With an API key
 
-Enter a key of OpenAI, Anthropic (Claude) or OpenRouter on the setup page of your Lorecue server, choose a book and set a
-budget. The server shows an estimate first, and it does not start a chapter that would no longer fit. It has to estimate the
+Enter a key of OpenAI, Anthropic (Claude) or OpenRouter on the setup page of your Lorecue server. Then choose a book there, or
+open it in the app as an admin, press Create summaries and characters and set a budget. The server shows an estimate first, and it does not start a chapter that would no longer fit. It has to estimate the
 tokens itself, so set a spending limit in your account at the provider as well. Any service that speaks the format of
 OpenAI should work too, so a model on your own hardware is possible.
 
@@ -185,7 +185,7 @@ The calls between app and server are described in [docs/api.md](docs/api.md).
 
 ## State of the project
 
-This is version 0.4.0 and it is new. Lorecue comes from an app I made for myself and use with my own library. For this
+This is version 0.5.0 and it is new. Lorecue comes from an app I made for myself and use with my own library. For this
 version the design, the server and the setup were made anew, so expect rough edges.
 
 App and server have automated tests. The calls to OpenAI, Anthropic and OpenRouter have only been tested against stand-ins

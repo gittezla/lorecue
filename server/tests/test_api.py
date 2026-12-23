@@ -13,7 +13,7 @@ from lorecue.auth import Auth
 
 
 def test_ping_needs_no_sign_in(http):
-    assert http("GET", "/ping") == (200, {"service": "lorecue", "version": "0.4.0", "api": 1})
+    assert http("GET", "/ping") == (200, {"service": "lorecue", "version": "0.5.0", "api": 1})
 
 
 CALLS = [("GET", "/v1/books"), ("GET", "/v1/books/story/text"), ("GET", "/v1/books/story/images/0"), ("GET", "/v1/books/story/knowledge"),
@@ -67,10 +67,10 @@ def test_a_page_that_is_only_looked_at_asks_once_a_minute(app, abs_server):
 
 def test_book_list_and_text(ready, http):
     status, body = http("GET", "/v1/books", token="reader-token")
-    assert status == 200 and body["features"] == {"ask": False}
+    assert status == 200 and body["features"] == {"ask": False, "summaries": ""}
     b = body["books"][0]
     assert b["ebookItemId"] == ""
-    assert set(b) == {"key", "itemId", "ebookItemId", "title", "author", "timed", "version", "knowledgeVersion", "sentences", "size", "images", "imageBytes", "readAlong"}
+    assert set(b) == {"key", "itemId", "ebookItemId", "title", "author", "timed", "version", "knowledgeVersion", "sentences", "size", "images", "imageBytes", "readAlong", "summaries"}
     assert b["readAlong"] == {"state": "off", "percent": 0, "secondsLeft": 0}
     assert (b["key"], b["itemId"], b["timed"], b["knowledgeVersion"], b["sentences"], b["images"]) == ("story", "story", False, "", 205, 0)
     status, text = http("GET", "/v1/books/story/text", token="reader-token")
@@ -146,7 +146,7 @@ def test_stale_and_bad_questions(ready, http):
                    {"history": "x"}, {"history": [{"question": 1, "answer": "x"}]}):
         assert http("POST", "/v1/books/story/ask", {**good, **change}, token="reader-token")[1]["error"] == "bad_request", change
     assert http("POST", "/v1/books/story/ask", good, token=ready.settings.key("import_token"))[0] == 403
-    assert http("GET", "/v1/books", token="reader-token")[1]["features"] == {"ask": True}
+    assert http("GET", "/v1/books", token="reader-token")[1]["features"] == {"ask": True, "summaries": ""}
     ready.settings.set_key("anthropic_api_key", "")
     status, body = http("POST", "/v1/books/story/ask", good, token="reader-token")
     assert (status, body["error"]) == (503, "no_ai_key")
@@ -192,7 +192,7 @@ def test_jobs_calls(ready, http, ai):
     ready.settings.set_key("anthropic_api_key", "k")
     ready.settings.update(provider="anthropic")
     status, body = http("GET", "/v1/jobs/estimate?key=story", token="admin-token")
-    assert status == 200 and {"inputTokens", "outputTokens", "usd", "model", "note"} <= set(body)
+    assert status == 200 and {"inputTokens", "outputTokens", "usd", "model", "note"} <= set(body) and body["providerName"] == "Anthropic"
     assert http("POST", "/v1/jobs", {"key": "story"}, token="admin-token")[0] == 400
     status, job = http("POST", "/v1/jobs", {"key": "story", "budget": 1}, token="admin-token")
     assert status == 200 and http("GET", "/v1/jobs", token="admin-token")[1]["jobs"][0]["id"] == job["id"]
@@ -379,6 +379,34 @@ def test_the_app_learns_how_long_reading_along_takes(ready, http):
     assert now() == {"state": "building", "percent": 100, "secondsLeft": 0}
     ready.library.build_all()
     assert now()["state"] == "failed"                                            # a single word does not fit the text
+
+
+def test_the_app_learns_about_summaries(ready, http):
+    def now(token="reader-token"):
+        body = http("GET", "/v1/books", token=token)[1]
+        return body["books"][0]["summaries"], body["features"]["summaries"]
+    nothing = {"state": "none", "done": 0, "chapters": 5, "message": "", "job": ""}
+    assert now() == (nothing, "") and now("admin-token") == (nothing, "setup")
+    assert now(ready.settings.key("import_token")) == (nothing, "")              # an agent cannot start paid reading
+    ready.settings.set_key("anthropic_api_key", "k")
+    ready.settings.update(provider="anthropic")
+    assert now()[1] == "" and now("admin-token")[1] == "start"
+
+    job = http("POST", "/v1/jobs", {"key": "story", "budget": 1}, token="admin-token")[1]
+    assert now()[0] == {**nothing, "state": "waiting"} and now("admin-token")[0]["job"] == job["id"]
+    ready.reader.jobs[-1].update(state="running")
+    ready.knowledge.put("story", 0, entry(0), "agent")
+    assert now()[0] == {**nothing, "state": "running", "done": 1}
+    ready.reader.jobs[-1].update(state="failed", message="The key was refused.")
+    assert now()[0] == {**nothing, "state": "failed", "done": 1}
+    assert now("admin-token")[0]["message"] == "The key was refused."
+    ready.reader.jobs[-1].update(state="stopped")
+    assert now()[0]["state"] == "part"
+    for i in range(1, 5):
+        ready.knowledge.put("story", i, entry(i), "agent")
+    assert now()[0] == {**nothing, "state": "complete", "done": 5}
+    ready.knowledge.delete("story")
+    assert now()[0] == nothing
 
 
 def test_covers_need_the_session_and_are_pictures(ready, http, abs_server):

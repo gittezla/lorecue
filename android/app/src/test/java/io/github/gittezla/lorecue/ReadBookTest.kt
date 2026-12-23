@@ -214,8 +214,8 @@ class ReadBookTest {
         assertEquals(2, list[0].images)
         assertFalse(list[1].timed)
         assertEquals("", list[1].knowledge)
-        assertTrue(ReadJson.canAsk(body))
-        assertFalse(ReadJson.canAsk("""{"books":[],"features":{"ask":false}}"""))
-        assertFalse(ReadJson.canAsk("""{"books":[]}"""))
+        assertTrue(ReadJson.features(body).ask)
+        assertFalse(ReadJson.features("""{"books":[],"features":{"ask":false}}""").ask)
+        assertFalse(ReadJson.features("""{"books":[]}""").ask)
     }
 }

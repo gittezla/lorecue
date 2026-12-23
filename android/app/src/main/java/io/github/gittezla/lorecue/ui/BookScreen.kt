@@ -14,6 +14,8 @@ import io.github.gittezla.lorecue.core.BookTimeline
 import io.github.gittezla.lorecue.core.Note
 import io.github.gittezla.lorecue.core.ReadAlong
 import io.github.gittezla.lorecue.core.ReadEntry
+import io.github.gittezla.lorecue.core.Summaries
+import io.github.gittezla.lorecue.core.SummaryAccess
 import io.github.gittezla.lorecue.core.TimeText
 import io.github.gittezla.lorecue.download.Downloads
 
@@ -30,6 +32,7 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
 
     /** Shown while the server still works on reading along. Asked again now and then as long as the page is visible. */
     private val notice = FollowNotice(ctx)
+    private val summaryNotice = SummaryNotice(ctx)
     private var askedAt = 0L
 
     private val moreButton = ctx.iconButton(R.drawable.ic_more, s(R.string.more)) { openMenu() }
@@ -48,7 +51,7 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
         recap = entry?.let { lorecue.recapDue(it) } == true
         render()
         askedAt = 0
-        askFollow()
+        askServer()
         val b = book ?: return
         if (b.hasAudio && !b.hasDetail && !fetching) {
             fetching = true
@@ -67,22 +70,26 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
     }
 
     override fun onTick() {
-        if (entry?.followsLater == true) askFollow()
+        if (entry?.followsLater == true || entry?.summaries?.active == true) askServer()
     }
 
-    /** Asks the server how far reading along is. Once it is ready the text comes to the phone at once. */
-    private fun askFollow() {
+    /** Asks the server how far reading along and the summaries are. Once the text has its times it comes to the phone at once. */
+    private fun askServer() {
         val before = entry ?: return
         val now = SystemClock.elapsedRealtime()
-        if (book?.hasAudio != true || before.timed || (askedAt > 0 && now - askedAt < FollowNotice.ASK_MS)) return
+        val settled = (book?.hasAudio != true || before.timed) && (before.summaries == null || before.summaries.state == Summaries.State.COMPLETE)
+        if (settled || (askedAt > 0 && now - askedAt < FollowNotice.ASK_MS)) return
         askedAt = now
         host.background({
-            lorecue.read.refreshList().also { if (entry?.timed == true) lorecue.read.prefetch(before.key) }
+            lorecue.read.refreshList().also { if (!before.timed && entry?.timed == true) lorecue.read.prefetch(before.key) }
         }) { reached ->
             val after = entry
             // Only the numbers change most of the time. Building the page again would swallow a tap
-            if (after?.timed != before.timed || after.readAlong?.state != before.readAlong?.state) render()
+            if (after?.timed != before.timed || after.readAlong?.state != before.readAlong?.state ||
+                after.summaries?.state != before.summaries?.state || after.knowledge.isEmpty() != before.knowledge.isEmpty()
+            ) render()
             notice.show(after?.readAlong, reached)
+            summaryNotice.show(after?.summaries, reached)
             if (after?.timed == true && before.followsLater && host.isCurrent(this)) host.toast(R.string.follow_ready)
         }
     }
@@ -243,7 +250,18 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
         val ask = lorecue.prefs.canAsk
         line()
         add(ctx.heading(s(R.string.about_this_book)), top = 20)
-        add(ctx.text(s(if (known) R.string.spoiler_note else if (ask) R.string.no_knowledge_ask else R.string.no_knowledge), Type.SMALL, R.color.ink_muted), top = 2, bottom = 4)
+        val summaries = lorecue.read.entry(key)?.summaries
+        val access = lorecue.prefs.summaryAccess
+        val note = when {
+            known -> R.string.spoiler_note
+            // What to do about it stands below
+            summaries?.active == true || access != SummaryAccess.NONE -> if (ask) R.string.ask_already else null
+            ask -> R.string.no_knowledge_ask
+            else -> R.string.no_knowledge
+        }
+        if (note != null) add(ctx.text(s(note), Type.SMALL, R.color.ink_muted), top = 2, bottom = 4)
+        if (summaries?.active == true) summariesComing(summaries)
+        else if (!known && access != SummaryAccess.NONE) makeSummaries(key, summaries)
         val reach = StoredReach(lorecue, key, heardIn)
         if (known) {
             add(ctx.item(s(R.string.story_so_far), icon = R.drawable.ic_story) { host.open(LoreScreen(host, key, b.title, reach, LoreScreen.STORY)) })
@@ -251,7 +269,36 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
             add(ctx.item(s(R.string.places_and_terms), icon = R.drawable.ic_place) { host.open(LoreScreen(host, key, b.title, reach, LoreScreen.TOPICS)) })
         }
         if (ask) add(ctx.item(s(R.string.ask), icon = R.drawable.ic_question) { host.open(AskScreen(host, key, b.title, reach)) })
+        if (known && access != SummaryAccess.NONE && summaries?.active == false && summaries.state != Summaries.State.COMPLETE) makeSummaries(key, summaries)
         add(ctx.item(s(R.string.where_was_i), icon = R.drawable.ic_recap) { host.open(RecapScreen(host, key, b.title, reach)) })
+    }
+
+    /** Has the book read by the AI of the server, or goes on where that stopped. */
+    private fun LinearLayout.makeSummaries(key: String, now: Summaries?) {
+        val begun = (now?.done ?: 0) > 0
+        val second = when (now?.state) {
+            Summaries.State.BUDGET -> ctx.resources.getQuantityString(R.plurals.summaries_budget, now.chapters, now.done, now.chapters)
+            Summaries.State.FAILED -> now.message.ifBlank { s(R.string.summaries_failed) }
+            else -> if (now != null && begun) ctx.resources.getQuantityString(R.plurals.summaries_done, now.chapters, now.done, now.chapters) else s(R.string.summaries_make_text)
+        }
+        add(ctx.item(s(if (begun) R.string.summaries_go_on else R.string.summaries_make), second, R.drawable.ic_story) {
+            host.offerSummaries(key) { if (host.isCurrent(this@BookScreen)) render() }
+        })
+    }
+
+    private fun LinearLayout.summariesComing(now: Summaries) {
+        summaryNotice.show(now)
+        (summaryNotice.view.parent as? ViewGroup)?.removeView(summaryNotice.view)
+        add(ctx.column {
+            background = ctx.panel()
+            clipToOutline = true
+            pad(16, 14)
+            add(ctx.text(s(R.string.summaries_coming), Type.LABEL_MEDIUM))
+            add(summaryNotice.view, top = 4)
+            if (now.job.isNotEmpty()) add(ctx.button(s(R.string.summaries_stop)) {
+                host.stopSummaries(now.job) { if (host.isCurrent(this@BookScreen)) render() }
+            }, width = ViewGroup.LayoutParams.WRAP_CONTENT, top = 12)
+        }, top = 8, bottom = 8)
     }
 
     private fun LinearLayout.chapters(b: Book, time: Double) {

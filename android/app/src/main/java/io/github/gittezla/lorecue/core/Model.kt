@@ -74,6 +74,12 @@ object ProgressState {
     fun inProgress(b: Book, p: LocalProgress?): Boolean = p != null && p.time > 5 && !finished(b, p)
 }
 
+/** Books the user took out of "Continue". Their position stays, and they are back as soon as somebody goes on with them. */
+object SetAside {
+    /** [aside] holds since when a book is out of the list, [usedAt] is when it was last heard or read. */
+    fun hides(aside: Map<String, Long>, itemId: String, usedAt: Long): Boolean = aside[itemId]?.let { usedAt <= it } == true
+}
+
 /** Where a book stands in Audiobookshelf (`/api/me/progress`). */
 data class ServerProgress(
     val time: Double,

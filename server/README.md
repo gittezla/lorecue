@@ -109,7 +109,7 @@ Lorecue has been written with languages in Latin script in mind. The language of
 
 There are two ways to get it, and both write the same format.
 
-**With an API key.** Choose Anthropic, OpenAI, OpenRouter or the address of a compatible service on the setup page. Then open the details of a book, look at the estimate and set a budget. The estimate is rough, because nobody can know in advance how long a model thinks. A chapter is not started if the longest possible answer would no longer fit into the budget. The budget of a finished or stopped job is not carried over, and a new job goes on with the next open chapter.
+**With an API key.** Choose Anthropic, OpenAI, OpenRouter or the address of a compatible service on the setup page. Then press Create next to a book, or Create summaries and characters on the page of the book in the app. Look at the estimate and set a budget. In the app only an admin of Audiobookshelf can do this. The estimate is rough, because nobody can know in advance how long a model thinks. A chapter is not started if the longest possible answer would no longer fit into the budget. The budget of a finished or stopped job is not carried over, and a new job goes on with the next open chapter.
 
 The budget and the daily limit for questions rest on an estimate that is meant to be too high rather than too low. Before each request the server sets aside what it could cost at most, and corrects that when the provider reports the real use. If a request breaks off and nobody knows what it cost, the full amount counts. Still, only the provider knows the exact number of tokens and your exact price. Set a spending limit in your account there as well, because that is the only one that is certain.
 

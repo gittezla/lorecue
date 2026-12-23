@@ -9,6 +9,7 @@ import io.github.gittezla.lorecue.core.LocalProgress
 import io.github.gittezla.lorecue.core.ProgressState
 import io.github.gittezla.lorecue.core.ReadEntry
 import io.github.gittezla.lorecue.core.ReadMark
+import io.github.gittezla.lorecue.core.SetAside
 import io.github.gittezla.lorecue.core.TimeText
 import io.github.gittezla.lorecue.core.SyncEvent
 import io.github.gittezla.lorecue.sync.SyncRunner
@@ -94,11 +95,11 @@ internal object Shelf {
         return books.filter { b -> "${b.book.title} ${b.book.author} ${b.book.narrator} ${b.book.series}".lowercase().let { text -> words.all { it in text } } }
     }
 
-    fun started(books: List<ShelfBook>): List<ShelfBook> {
+    fun started(books: List<ShelfBook>, aside: Map<String, Long> = emptyMap()): List<ShelfBook> {
         // A linked EPUB can have a separate cover in this library.
         val started = books.filter { it.started }
         val textIds = started.filterNot { it.book.hasAudio }.mapTo(HashSet()) { it.book.id }
-        return started.filterNot { it.readingOnly && it.textItem in textIds }
+        return started.filterNot { it.readingOnly && it.textItem in textIds || SetAside.hides(aside, it.book.id, it.usedAt) }
             .sortedByDescending { it.usedAt }.take(CONTINUE_MAX)
     }
 

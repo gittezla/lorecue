@@ -138,7 +138,7 @@ class Reader:
                 else "There is nothing left to read in this book.")
         note += f" Prices {date}." if priced else " No price is known for this model, so only tokens are shown and the budget is counted in tokens."
         return {"inputTokens": usage["input"] + usage["write"] + usage["read"], "outputTokens": usage["output"],
-                "usd": round(cost, 2) if priced else None, "model": model, "note": note, "provider": provider, "chapters": len(plan),
+                "usd": round(cost, 2) if priced else None, "model": model, "note": note, "provider": provider, "providerName": NAMES[provider], "chapters": len(plan),
                 "leftOut": self._left_out(key)}
 
     def start(self, key, budget=None, budget_tokens=None, include=()):

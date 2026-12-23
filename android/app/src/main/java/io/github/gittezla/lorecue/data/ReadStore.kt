@@ -23,6 +23,10 @@ import io.github.gittezla.lorecue.core.ReadJump
 import io.github.gittezla.lorecue.core.ReadMark
 import io.github.gittezla.lorecue.core.ReadState
 import io.github.gittezla.lorecue.core.ReadStyle
+import io.github.gittezla.lorecue.core.ServerFeatures
+import io.github.gittezla.lorecue.core.Summaries
+import io.github.gittezla.lorecue.core.SummaryAccess
+import io.github.gittezla.lorecue.core.SummaryEstimate
 import io.github.gittezla.lorecue.core.TermKind
 import io.github.gittezla.lorecue.core.TextMove
 import org.json.JSONArray
@@ -54,11 +58,27 @@ object ReadJson {
                 ReadAlong.State.entries.firstOrNull { it.name.equals(r.text("state"), ignoreCase = true) }
                     ?.let { ReadAlong(it, r.optInt("percent").coerceIn(0, 100), r.optInt("secondsLeft").coerceAtLeast(0)) }
             },
+            summaries = o.optJSONObject("summaries")?.let { r ->
+                Summaries.State.entries.firstOrNull { it.name.equals(r.text("state"), ignoreCase = true) }
+                    ?.let { Summaries(it, r.optInt("done").coerceAtLeast(0), r.optInt("chapters").coerceAtLeast(0), r.text("message"), r.text("job")) }
+            },
         )
     }.filter { BackupJson.KEY.matches(it.key) }
 
-    /** Can questions be asked on this server? */
-    fun canAsk(body: String): Boolean = JSONObject(body).optJSONObject("features")?.optBoolean("ask") == true
+    fun features(body: String): ServerFeatures = JSONObject(body).optJSONObject("features").let { o ->
+        ServerFeatures(o?.optBoolean("ask") == true, SummaryAccess.entries.firstOrNull { it.name.equals(o?.text("summaries"), ignoreCase = true) } ?: SummaryAccess.NONE)
+    }
+
+    fun estimate(body: String): SummaryEstimate = JSONObject(body).let { o ->
+        SummaryEstimate(
+            usd = if (o.isNull("usd")) null else o.getDouble("usd"),
+            tokens = o.optLong("inputTokens") + o.optLong("outputTokens"),
+            model = o.text("model"),
+            provider = o.text("providerName"),
+            chapters = o.optInt("chapters"),
+            leftOut = o.optJSONArray("leftOut")?.length() ?: 0,
+        )
+    }
 
     /** The knowledge about a book whose text has [sentences] sentences. */
     fun knowledge(body: String, sentences: Int): Lore {
@@ -186,8 +206,8 @@ class ReadStore(
     private val imageSource: (String, Int) -> ByteArray = { _, _ -> throw IOException("no images") },
     /** Fetches the knowledge about a book as JSON. */
     private val loreSource: (String) -> ByteArray = { throw IOException("no knowledge") },
-    /** Told whether the server answers questions, whenever the list was fetched. */
-    private val onFeatures: (Boolean) -> Unit = {},
+    /** Told what the server offers, whenever the list was fetched. */
+    private val onFeatures: (ServerFeatures) -> Unit = {},
 ) {
     private val dir = File(context.filesDir, "texts").apply { mkdirs() }
     private val sp: SharedPreferences = context.getSharedPreferences("reading", Context.MODE_PRIVATE)
@@ -234,7 +254,7 @@ class ReadStore(
             entries = ReadJson.entries(body).associateBy { it.key }
             replace(listFile) { it.writeText(body) }
             listLoadedAt = System.currentTimeMillis()
-            onFeatures(ReadJson.canAsk(body))
+            onFeatures(ReadJson.features(body))
             true
         }.getOrDefault(false)
     }

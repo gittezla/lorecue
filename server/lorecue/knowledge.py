@@ -58,7 +58,7 @@ class Knowledge:
     def __init__(self, library, settings):
         self.library, self.settings = library, settings
         self.lock = threading.RLock()
-        self.versions = {}                                  # key -> (text version, stamp of the file, knowledge version)
+        self.versions = {}                                  # key -> (stamp of text and file, knowledge version, finished chapters)
 
     def _path(self, key):
         return self.library.folder(key) / "knowledge.json"
@@ -88,21 +88,29 @@ class Knowledge:
         return [out[i] for i in sorted(out)]
 
     def version(self, key):
-        """Empty if there is no knowledge. Kept in memory because the book list asks for it all the time."""
+        """Empty if there is no knowledge."""
+        return self._summary(key)[0]
+
+    def finished(self, key):
+        """Like done, for the book list."""
+        return self._summary(key)[1]
+
+    def _summary(self, key):
+        """(version, finished chapters). Kept in memory because the book list asks for it all the time."""
         meta = self.library.ready(key)
         try:
             stat = self._path(key).stat()
         except OSError:
-            return ""
+            return "", frozenset()
         if not meta:
-            return ""
+            return "", frozenset()
         stamp = (meta["version"], stat.st_mtime_ns, stat.st_size)
         with self.lock:
             if self.versions.get(key, ("",))[0] != stamp:
                 found = self.entries(key)
                 version = hashlib.sha256(dump([meta["version"], found])).hexdigest()[:16] if found else ""
-                self.versions[key] = (stamp, version)
-            return self.versions[key][1]
+                self.versions[key] = (stamp, version, frozenset(e["index"] for e in found))
+            return self.versions[key][1:]
 
     def document(self, key):
         """The knowledge file as described in docs/api.md, None if there is none."""

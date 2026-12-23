@@ -44,6 +44,8 @@ class CarTree(private val text: Labels) {
         val downloaded: Set<String>,
         /** The loaded or last heard book with its chapters. */
         val current: Book?,
+        /** Books the user took out of "Continue", and when. */
+        val setAside: Map<String, Long> = emptyMap(),
     )
 
     /** An entry chosen for playback: a book, with [chapter] from the start of that chapter. */
@@ -157,7 +159,7 @@ class CarTree(private val text: Labels) {
 
         /** Started books, the last heard one first. */
         fun continueBooks(data: Data): List<Book> =
-            audio(data).filter { ProgressState.inProgress(it, data.progress[it.id]) }
+            audio(data).filter { ProgressState.inProgress(it, data.progress[it.id]) && !SetAside.hides(data.setAside, it.id, data.progress[it.id]?.updatedAt ?: 0L) }
                 .sortedByDescending { data.progress[it.id]?.updatedAt ?: 0L }
                 .take(CONTINUE_MAX)
 

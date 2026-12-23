@@ -56,7 +56,7 @@ class ReadStoreTest {
             if (!online) throw IOException("gone")
             """{"textVersion":"$loreVersion","chapters":[{"index":0,"title":"One","from":0,"until":$loreUntil,"summary":"$loreText","characters":[{"name":"Enfield","role":"Cousin"}]}]}""".toByteArray()
         },
-        onFeatures = { canAsk = it },
+        onFeatures = { canAsk = it.ask },
     )
 
     private fun entry(key: String, version: String = "v1", itemId: String = "", knowledge: String = "", images: Int = 0, title: String = "Sample") =

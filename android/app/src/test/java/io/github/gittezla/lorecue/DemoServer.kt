@@ -114,6 +114,15 @@ class DemoServer(covers: DemoCovers? = null) : AutoCloseable {
             path.endsWith("/knowledge") -> json(DemoKnowledge.json())
             path.endsWith("/ask") -> onAsk(JSONObject(body))?.let { json(JSONObject().put("answer", it).put("chapter", "Search for Mr. Hyde")) }
                 ?: json(JSONObject().put("error", "provider").put("message", "The provider did not answer."), 502)
+            path == "/v1/jobs/estimate" -> estimate?.let { json(it) } ?: json(JSONObject().put("error", "provider_error").put("message", "The provider refused the key."), 502)
+            path == "/v1/jobs" && r.method == "POST" -> {
+                summaries = JSONObject().put("state", "waiting").put("done", 0).put("chapters", 10).put("job", "job-1")
+                json(JSONObject().put("id", "job-1"))
+            }
+            path == "/v1/jobs/job-1" && r.method == "DELETE" -> {
+                summaries = JSONObject().put("state", "part").put("done", 4).put("chapters", 10)
+                json(JSONObject().put("id", "job-1"))
+            }
             path == "/v1/backup" && r.method == "POST" -> json(JSONObject().put("saved", true))
             else -> json(JSONObject().put("error", "not_found").put("message", "There is nothing here."), 404)
         }
@@ -123,12 +132,28 @@ class DemoServer(covers: DemoCovers? = null) : AutoCloseable {
     @Volatile
     var readAlong: JSONObject? = null
 
+    /** How far the summaries of [DemoText] are. Without it they are complete and the server says nothing about it. */
+    @Volatile
+    var summaries: JSONObject? = null
+
+    /** What the signed-in user can do about missing summaries. */
+    @Volatile
+    var summaryAccess = ""
+
+    /** The answer to the question what a book would cost. null is a failure. */
+    @Volatile
+    var estimate: JSONObject? = JSONObject().put("usd", 0.84).put("inputTokens", 90_000).put("outputTokens", 21_000).put("model", "small-model").put("providerName", "OpenRouter")
+        .put("chapters", 10).put("leftOut", JSONArray().put(JSONObject().put("index", 0)))
+
     private fun texts(): JSONObject {
         fun book(key: String, item: String, title: String, author: String, timed: Boolean, knowledge: String, sentences: Int) =
             JSONObject().put("key", key).put("itemId", item).put("title", title).put("author", author).put("timed", timed).put("version", "v1").put("knowledgeVersion", knowledge)
                 .put("sentences", sentences).put("size", 200_000).put("images", 0).put("imageBytes", 0)
-        return JSONObject().put("features", JSONObject().put("ask", true)).put("books", JSONArray(listOf(
-            book(DemoText.KEY, DemoText.ITEM, DemoText.TITLE, "Robert Louis Stevenson", readAlong == null, "k1", DemoText.sentences.size).apply { readAlong?.let { put("readAlong", it) } },
+        return JSONObject().put("features", JSONObject().put("ask", true).put("summaries", summaryAccess)).put("books", JSONArray(listOf(
+            book(DemoText.KEY, DemoText.ITEM, DemoText.TITLE, "Robert Louis Stevenson", readAlong == null, if (summaries?.optInt("done") == 0) "" else "k1", DemoText.sentences.size).apply {
+                readAlong?.let { put("readAlong", it) }
+                summaries?.let { put("summaries", it) }
+            },
             book("frankenstein", "frankenstein", "Frankenstein", "Mary Shelley", false, "", DemoFrankenstein.start(25)),
         )))
     }

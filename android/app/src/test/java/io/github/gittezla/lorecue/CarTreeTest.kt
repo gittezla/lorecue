@@ -49,6 +49,13 @@ class CarTreeTest {
     }
 
     @Test
+    fun aBookTakenOutOfContinueStaysAwayUntilItIsUsedAgain() {
+        fun ids(aside: Map<String, Long>) = CarTree.continueBooks(CarTree.Data(books, data.progress, emptySet(), null, aside)).map { it.id }
+        assertEquals(listOf("b1"), ids(mapOf("b6" to 7_000L)))
+        assertEquals("heard after that", listOf("b6", "b1"), ids(mapOf("b6" to 6_999L)))
+    }
+
+    @Test
     fun continueListsStartedBooksLatestFirst() {
         // b4 has only 3 seconds, b5 is in its last ten seconds, b2 is finished
         assertEquals(listOf("b6", "b1"), ids(CarTree.CONTINUE))

@@ -16,7 +16,7 @@ class LoreApi(private val baseUrl: () -> String, private val abs: AbsApi) {
 
     val configured: Boolean get() = baseUrl().isNotEmpty()
 
-    /** For questions: waits a long time for the answer and never asks a second time by itself. */
+    /** For questions and paid reading: waits a long time for the answer and never asks a second time by itself. */
     private val patient: OkHttpClient = abs.http.newBuilder()
         .readTimeout(180, TimeUnit.SECONDS)
         .callTimeout(200, TimeUnit.SECONDS)
@@ -38,6 +38,19 @@ class LoreApi(private val baseUrl: () -> String, private val abs: AbsApi) {
     /** Sends a question about a book. [body] and the answer are JSON. */
     fun ask(key: String, body: String): String =
         text(patient, request("/v1/books/$key/ask").newBuilder().post(body.toRequestBody(AbsApi.JSON)).build())
+
+    /** What it would cost to have the rest of a book read, as JSON. Only for an admin, like the two calls below. */
+    fun estimate(key: String): String = text(patient, request("/v1/jobs/estimate?key=$key"))
+
+    /** Has the rest of a book read, which costs money. [budget] is in US dollars, or in tokens if no price is known. */
+    fun makeSummaries(key: String, budget: Double, priced: Boolean) {
+        val body = JSONObject().put("key", key).put(if (priced) "budget" else "budgetTokens", budget).toString()
+        text(patient, request("/v1/jobs").newBuilder().post(body.toRequestBody(AbsApi.JSON)).build())
+    }
+
+    fun stopSummaries(job: String) {
+        text(abs.http, request("/v1/jobs/$job").newBuilder().delete().build())
+    }
 
     /** The latest backup of the reading data as JSON, null if the server has none. */
     fun backup(): String? = try {
