@@ -670,7 +670,7 @@ class ReaderLook(private val sp: SharedPreferences, /** The file of a font the u
 
     /** The page fills the screen; the bars only come after a tap in the middle. */
     var fullPage: Boolean
-        get() = sp.getBoolean("fullPage", false)
+        get() = sp.getBoolean("fullPage", true)
         set(value) = sp.edit { putBoolean("fullPage", value) }
 
     /** What the footer says: page, chapter, time_chapter, time_book, percent or off. */
