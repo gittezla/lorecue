@@ -23,6 +23,7 @@ import io.github.gittezla.lorecue.R
 import io.github.gittezla.lorecue.Lorecue
 import io.github.gittezla.lorecue.core.ApiException
 import io.github.gittezla.lorecue.core.AuthException
+import io.github.gittezla.lorecue.core.ServerProgress
 import io.github.gittezla.lorecue.core.SyncEngine
 import io.github.gittezla.lorecue.core.SyncEvent
 import io.github.gittezla.lorecue.core.TimeText
@@ -37,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** What started a sync. [text] is for the log. */
 enum class SyncReason(val text: String) {
     OPENED("app opened"), SIGNED_IN("signed in"), MANUAL("asked for"), PLAY("play"), PLAYING("playing"), PAUSED("paused"), SEEK("moved"),
-    CLOSED("player closed"), CAR("car"), RETRY("retry"), NETWORK("network changed"), BACKGROUND("background"),
+    CLOSED("player closed"), CAR("car"), RETRY("retry"), ANSWERED("question answered"), NETWORK("network changed"), BACKGROUND("background"),
 }
 
 /** Something the user should know about a position, in words. */
@@ -222,6 +223,9 @@ class SyncRunner(
     /** Books still waiting for the server. Those deleted there do not count, or the background work would never end. */
     private fun pendingCount(): Int = (db.pendingItems() - engine.gone).size
 
+    /** Is there anything another try could send? A book that waits for the user's answer does not count. */
+    private fun retryHelps(): Boolean = (db.pendingItems() - engine.gone - db.conflicts().map { it.itemId }.toSet()).isNotEmpty()
+
     private fun failed(state: State) {
         lastFailAt = System.currentTimeMillis()
         publish(state, pendingCount())
@@ -234,10 +238,36 @@ class SyncRunner(
 
     private fun afterRun() {
         val s = status
-        SyncWorker.ensure(context, s.pending > 0 && s.state != State.LOGIN)
+        val more = s.pending > 0 && retryHelps()
+        SyncWorker.ensure(context, more && s.state != State.LOGIN)
         main.removeCallbacks(retry)
-        if (s.pending > 0 && (s.state == State.WAITING || s.state == State.PARTIAL)) main.postDelayed(retry, RETRY_MS)
-        main.post { statusListeners.forEach { it() } }
+        if (more && (s.state == State.WAITING || s.state == State.PARTIAL)) main.postDelayed(retry, RETRY_MS)
+        main.post {
+            showConflicts()
+            statusListeners.forEach { it() }
+        }
+    }
+
+    /** Open questions are on the phone, so they are back after a restart, and gone once they are settled. */
+    private fun showConflicts() {
+        val open = db.conflicts()
+        notices.removeAll { n -> n is SyncEvent.Conflict && open.none { it.itemId == n.itemId && it.server == n.server } }
+        for (c in open) if (notices.none { it is SyncEvent.Conflict && it.itemId == c.itemId }) notices += SyncEvent.Conflict(c.itemId, c.phoneTime, c.server)
+    }
+
+    /** The answer to a conflict: go on with the phone's position. Main thread. */
+    fun keepPhone(e: SyncEvent.Conflict) {
+        engine.settle(e.itemId, e.server)
+        notices.remove(e)
+        request(SyncReason.ANSWERED)
+    }
+
+    /** The answer to a conflict or a hint: go on at the server's position. [move] sets it on the phone. Main thread. */
+    fun takeServer(itemId: String, server: ServerProgress, move: () -> Unit) {
+        // Move first. A sync in between would send the old position otherwise
+        move()
+        engine.settle(itemId, server)
+        request(SyncReason.ANSWERED)
     }
 
     private fun deliver(events: List<SyncEvent>) {
@@ -246,7 +276,7 @@ class SyncRunner(
             for (e in events) {
                 val show = when (e) {
                     is SyncEvent.Adopted -> !e.initial
-                    is SyncEvent.ConflictKept, is SyncEvent.Deferred -> true
+                    is SyncEvent.Conflict, is SyncEvent.Deferred -> true
                     is SyncEvent.Pushed -> false
                 }
                 if (show) {
@@ -263,8 +293,9 @@ class SyncRunner(
     fun describe(e: SyncEvent): Notice {
         val text = when (e) {
             is SyncEvent.Adopted -> context.getString(R.string.notice_adopted, TimeText.clock(e.to), TimeText.clock(e.from))
-            is SyncEvent.ConflictKept -> context.getString(R.string.notice_conflict, TimeText.clock(e.localTime), TimeText.clock(e.serverTime))
-            is SyncEvent.Deferred -> context.getString(R.string.notice_deferred, TimeText.clock(e.serverTime))
+            is SyncEvent.Conflict ->
+                context.getString(R.string.notice_conflict, TimeText.clock(db.progress(e.itemId)?.time ?: e.localTime), TimeText.clock(e.server.time))
+            is SyncEvent.Deferred -> context.getString(R.string.notice_deferred, TimeText.clock(e.server.time))
             is SyncEvent.Pushed -> ""
         }
         return Notice(e.itemId, db.book(e.itemId)?.title ?: context.getString(R.string.audiobook), text)

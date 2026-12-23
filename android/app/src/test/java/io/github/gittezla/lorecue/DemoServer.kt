@@ -12,6 +12,7 @@ import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Audiobookshelf and a Lorecue server in one, with public domain books. Just enough of both for the app to work. */
@@ -67,6 +68,18 @@ class DemoServer(covers: DemoCovers? = null) : AutoCloseable {
         web.start()
     }
 
+    /** The listening positions on the server, by item. */
+    val progress = ConcurrentHashMap<String, JSONObject>()
+
+    /** The answer to a question. A test can make it wait or name something. null is a failure. */
+    @Volatile
+    var onAsk: (JSONObject) -> String? = { "An answer." }
+
+    /** Somebody listened on another device. */
+    fun listenedElsewhere(item: String, time: Double, at: Long) {
+        progress[item] = JSONObject().put("libraryItemId", item).put("currentTime", time).put("duration", books.first { it.id == item }.duration).put("lastUpdate", at).put("isFinished", false)
+    }
+
     private fun json(body: Any, code: Int = 200) = MockResponse.Builder().code(code).setHeader("Content-Type", "application/json").body(body.toString()).build()
 
     private fun answer(r: RecordedRequest): MockResponse {
@@ -83,19 +96,24 @@ class DemoServer(covers: DemoCovers? = null) : AutoCloseable {
             path == "/login" -> if (JSONObject(body).getString("password") != password) json("{}", 401) else json(
                 JSONObject().put("user", JSONObject().put("id", "user-1").put("username", JSONObject(body).getString("username")).put("accessToken", "access").put("refreshToken", "refresh")),
             )
-            path == "/api/me" -> json(JSONObject().put("mediaProgress", JSONArray()))
+            path == "/api/me" -> json(JSONObject().put("mediaProgress", JSONArray(progress.values.toList())))
             path == "/api/me/listening-stats" -> json(JSONObject().put("days", JSONObject()))
             path == "/api/libraries" -> json(JSONObject().put("libraries", JSONArray().put(JSONObject().put("id", LIBRARY).put("name", "Books").put("mediaType", "book"))))
             path == "/api/libraries/$LIBRARY/items" -> json(JSONObject().put("results", JSONArray(books.map { item(it, false) })))
             path.endsWith("/cover") -> pictures[path.split('/')[3]]?.let { MockResponse.Builder().setHeader("Content-Type", "image/jpeg").body(Buffer().write(it)).build() } ?: json("{}", 404)
             path.startsWith("/api/items/") -> books.firstOrNull { it.id == path.removePrefix("/api/items/") }?.let { json(item(it, true)) } ?: json("{}", 404)
-            path.startsWith("/api/me/progress/") && r.method == "GET" -> json("{}", 404)
+            path.startsWith("/api/me/progress/") && r.method == "GET" -> progress[path.substringAfterLast('/')]?.let { json(it) } ?: json("{}", 404)
+            path.startsWith("/api/me/progress/") && r.method == "PATCH" -> JSONObject(body).let {
+                listenedElsewhere(path.substringAfterLast('/'), it.getDouble("currentTime"), it.getLong("lastUpdate"))
+                json("{}")
+            }
             path.startsWith("/api/") -> json("{}")
             path == "/v1/books" -> json(texts())
             path == "/v1/books/${DemoText.KEY}/text" -> json(DemoText.text())
             path == "/v1/books/frankenstein/text" -> json(DemoFrankenstein.text())
             path.endsWith("/knowledge") -> json(DemoKnowledge.json())
-            path.endsWith("/ask") -> json(JSONObject().put("answer", "An answer.").put("chapter", "Incident of the Letter"))
+            path.endsWith("/ask") -> onAsk(JSONObject(body))?.let { json(JSONObject().put("answer", it).put("chapter", "Search for Mr. Hyde")) }
+                ?: json(JSONObject().put("error", "provider").put("message", "The provider did not answer."), 502)
             path == "/v1/backup" && r.method == "POST" -> json(JSONObject().put("saved", true))
             else -> json(JSONObject().put("error", "not_found").put("message", "There is nothing here."), 404)
         }

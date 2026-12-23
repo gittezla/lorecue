@@ -136,18 +136,50 @@ class ReadBookTest {
         assertEquals(0, book.readUntil(9.0))
         assertEquals(2, book.readUntil(19.0))
         assertEquals(6, book.readUntil(80.0))
-        assertEquals("in the last seconds the whole book is known", 8, book.readUntil(90.0))
+    }
+
+    /** The audio is 100 seconds long. The ending may be spoken up to the last moment. */
+    @Test
+    fun theEndIsKnownWhenTheAudioIsOver() {
+        assertEquals("ten seconds to go", 6, book.readUntil(90.5))
+        assertEquals("two seconds to go", 6, book.readUntil(98.0))
+        assertEquals(8, book.readUntil(99.0))
         assertEquals(8, book.readUntil(100.0))
+        // Without a last sentence that is spoken, only the end of the audio counts as well
+        val endless = Texts.timed()
+        assertEquals(0, endless.readUntil(9.9))
+    }
+
+    /** The server marks a book as finished in its last seconds on its own. By hand it can be anywhere. */
+    @Test
+    fun aBookFinishedByHandIsKnown() {
+        assertEquals(8, book.readUntil(41.0, finished = true))
+        assertEquals("the server's own mark says nothing", 6, book.readUntil(95.0, finished = true))
+        assertEquals(8, ReadState.known(book, null, ReadJump.NONE, LocalProgress("item", time = 41.0, finished = true)))
+        assertEquals(6, ReadState.known(book, null, ReadJump.NONE, LocalProgress("item", time = 95.0, finished = true)))
     }
 
     @Test
-    fun theLastPageMeansTheWholeBook() {
+    fun atAChangeOfChapterTheNewOneIsNotKnown() {
+        // Chapter 2 begins with sentence 5 at 40 seconds
+        assertEquals("Chapter 2", book.chapterTitle(5))
+        assertEquals(3, book.readUntil(39.9))
+        assertEquals(5, book.readUntil(40.0))
+        assertEquals(5, book.readUntil(41.0))
+    }
+
+    @Test
+    fun theWholeBookIsReadBehindTheLastSentence() {
         assertEquals(0, ReadState.readUntil(book, null))
         assertEquals(0, ReadState.readUntil(book, ReadMark(0, 1)))
         assertEquals(6, ReadState.readUntil(book, ReadMark(6, 1)))
-        assertEquals(8, ReadState.readUntil(book, ReadMark(7, 1)))
-        assertEquals("a jump to the end reveals nothing", 2, ReadState.readUntil(book, ReadMark(7, 1), ReadJump(2, 2)))
-        assertEquals("a book of one sentence is not finished before it is opened", 0, ReadState.readUntil(Texts.book(para("One.")), ReadMark(0, 1)))
+        assertEquals("the last sentence is still on the page", 7, ReadState.readUntil(book, ReadMark(7, 1)))
+        assertEquals(8, ReadState.readUntil(book, ReadMark(8, 1)))
+        assertEquals("never more than there is", 8, ReadState.readUntil(book, ReadMark(80, 1)))
+        assertEquals("a jump to the end reveals nothing", 2, ReadState.readUntil(book, ReadMark(8, 1), ReadJump(2, 2)))
+        val short = Texts.book(para("One."))
+        assertEquals(0, ReadState.readUntil(short, ReadMark(0, 1)))
+        assertEquals(1, ReadState.readUntil(short, ReadMark(1, 1)))
     }
 
     @Test

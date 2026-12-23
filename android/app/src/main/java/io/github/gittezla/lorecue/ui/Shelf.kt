@@ -10,6 +10,7 @@ import io.github.gittezla.lorecue.core.ProgressState
 import io.github.gittezla.lorecue.core.ReadEntry
 import io.github.gittezla.lorecue.core.ReadMark
 import io.github.gittezla.lorecue.core.TimeText
+import io.github.gittezla.lorecue.core.SyncEvent
 import io.github.gittezla.lorecue.sync.SyncRunner
 
 /** A book in the library with how far the user is, by listening or by reading. */
@@ -112,6 +113,7 @@ internal fun Context.syncText(lorecue: Lorecue): String {
     return when (s.state) {
         SyncRunner.State.NEVER -> getString(if (open) R.string.sync_pending else R.string.sync_never)
         SyncRunner.State.RUNNING -> getString(R.string.sync_running)
+        SyncRunner.State.OK if lorecue.sync.notices.any { it is SyncEvent.Conflict } -> getString(R.string.sync_question)
         SyncRunner.State.OK -> getString(R.string.sync_ok, dayTime(s.lastOkAt))
         SyncRunner.State.WAITING -> getString(if (open) R.string.sync_waiting_open else R.string.sync_waiting)
         SyncRunner.State.LOGIN -> getString(R.string.sync_login)

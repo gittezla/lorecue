@@ -75,7 +75,7 @@ class SpoilerTest {
             assertTrue("$page at $at shows $texts", texts.none { "LATER" in it || "Guest" in it })
         }
         val before = rig.everyPage(fixed(DemoText.starts[1] - 1)).values.flatten()
-        assertTrue("nothing at all in the first chapter", before.none { "cheque" in it || "Tramples" in it })
+        assertTrue("nothing at all in the first chapter", before.none { "cousin" in it || "blistered" in it })
         // One sentence further it is there, and at the end of the book everything is
         assertTrue(rig.everyPage(fixed(DemoText.starts[5])).getValue("tab ${LoreScreen.PEOPLE}").any { "Guest" in it })
         assertTrue(rig.everyPage(fixed(end)).getValue("Edward Hyde").any { "LATER" in it })
@@ -112,15 +112,135 @@ class SpoilerTest {
         at += 3
         rig.tap(example)
         rig.waitFor("The answer") { "An answer." in rig.texts() }
-        assertEquals(at, asked().single().getInt("sentence"))
+        assertEquals(at, asked().single().getInt("until"))
         assertEquals("v1", asked().single().getString("version"))
         assertEquals(example, asked().single().getString("question"))
         // Back in chapter 2, the earlier answer stays out of the conversation
         at = DemoText.starts[1]
         rig.lorecue.chat.ask(key, "Who is Poole?", at)
         rig.waitFor("The second question") { asked().size == 2 }
-        assertEquals(at, asked()[1].getInt("sentence"))
+        assertEquals(at, asked()[1].getInt("until"))
         assertEquals(0, asked()[1].getJSONArray("history").length())
+    }
+
+    // ---- The conversation ----
+
+    private val marker = "MARKER"
+
+    /** Everything on the page, whether it is scrolled into view or not. */
+    private fun ScreenRig.showsMarker() = texts().any { marker in it }
+
+    private fun ScreenRig.askScreen(reach: Reach): AskScreen {
+        val screen = open { AskScreen(it, key, title, reach) } as AskScreen
+        waitFor("The conversation") { shell.resources.getString(R.string.loading) !in texts() }
+        return screen
+    }
+
+    private fun turn(question: String, until: Int, at: Long) = io.github.gittezla.lorecue.core.ChatTurn(question, "Answer to $question", until, "", at)
+
+    @Test
+    fun goingBackHidesWhatWasAskedFurtherOn() = ScreenRig().use { rig ->
+        var at = 200
+        val reach = object : Reach { override fun until(text: io.github.gittezla.lorecue.core.ReadBook) = at }
+        rig.lorecue.read.setChat(key, io.github.gittezla.lorecue.data.BookChat.format(listOf(turn("Early?", 0, 1), turn("$marker?", 200, 2))))
+        val hint = rig.shell.resources.getString(R.string.ask_hidden)
+        val screen = rig.askScreen(reach)
+        assertTrue(rig.texts().toString(), rig.showsMarker() && hint !in rig.texts())
+        // Back while the page is open
+        at = 199
+        screen.onTick()
+        assertFalse(rig.texts().toString(), rig.showsMarker())
+        assertTrue("Early?" in rig.texts() && hint in rig.texts())
+        // Back to the beginning, and the page is opened again
+        at = 0
+        val again = rig.askScreen(reach)
+        assertFalse(rig.showsMarker())
+        assertTrue("Early?" in rig.texts() && hint in rig.texts())
+        // Nothing was deleted, at the old place it is there again
+        at = 200
+        again.onTick()
+        assertTrue(rig.showsMarker())
+        assertEquals(2, rig.lorecue.chat.turns(key).size)
+    }
+
+    /** The conversation is on the phone at once, the text and with it the position take a moment. */
+    @Test
+    fun nothingIsShownBeforeThePositionIsKnown() = ScreenRig().use { rig ->
+        rig.lorecue.read.setChat(key, io.github.gittezla.lorecue.data.BookChat.format(listOf(turn("$marker?", 200, 2))))
+        val go = java.util.concurrent.CountDownLatch(1)
+        val slow = object : Reach {
+            override fun until(text: io.github.gittezla.lorecue.core.ReadBook) = go.await(8, java.util.concurrent.TimeUnit.SECONDS).let { 10 }
+        }
+        rig.shell.reset(AskScreen(rig.shell, key, title, slow))
+        assertFalse(rig.showsMarker())
+        assertTrue(rig.texts().toString(), rig.shell.resources.getString(R.string.loading) in rig.texts())
+        go.countDown()
+        rig.settle()
+        assertFalse(rig.showsMarker())
+        assertTrue(rig.shell.resources.getString(R.string.ask_hidden) in rig.texts())
+    }
+
+    @Test
+    fun aRestoredConversationKeepsItsLimits() = ScreenRig().use { rig ->
+        rig.lorecue.read.restore(io.github.gittezla.lorecue.core.Backup(mapOf(key to io.github.gittezla.lorecue.core.BackupBook(turns = listOf(turn("Early?", 5, 1), turn("$marker?", 300, 2))))))
+        rig.askScreen(fixed(299))
+        assertFalse(rig.showsMarker())
+        assertTrue("Early?" in rig.texts())
+        rig.askScreen(fixed(300))
+        assertTrue(rig.showsMarker())
+    }
+
+    /** Asked at 200, back to 50 before the answer is there. The same for a question that fails. */
+    @Test
+    fun aLateAnswerStaysHidden() = ScreenRig().use { rig ->
+        var at = 200
+        val reach = object : Reach { override fun until(text: io.github.gittezla.lorecue.core.ReadBook) = at }
+        for (fails in listOf(false, true)) {
+            val go = java.util.concurrent.CountDownLatch(1)
+            rig.server.onAsk = {
+                go.await(8, java.util.concurrent.TimeUnit.SECONDS)
+                if (fails) null else "The $marker did it."
+            }
+            at = 200
+            val screen = rig.askScreen(reach)
+            call(screen, "ask", "Who, $marker?")
+            rig.waitFor("The question") { rig.showsMarker() }
+            at = 50
+            screen.onTick()
+            assertFalse("the open question", rig.showsMarker())
+            go.countDown()
+            rig.waitFor("The end of it", 20_000) { rig.lorecue.chat.pending(key) == null }
+            rig.settle()
+            assertEquals(fails, rig.lorecue.chat.failure(key) != null)
+            assertFalse("what came of it", rig.showsMarker())
+            val again = rig.askScreen(reach)
+            assertFalse("opened again", rig.showsMarker())
+            at = 200
+            again.onTick()
+            assertTrue(rig.showsMarker())
+            rig.lorecue.chat.clear(key)
+        }
+    }
+
+    /** At the first sentence nothing is known, and in the last seconds the ending is still being spoken. */
+    @Test
+    fun theLimitsOfAQuestion() = ScreenRig().use { rig ->
+        val reach = StoredReach(rig.lorecue, key, DemoText.ITEM)
+        fun sent(time: Double?): Int {
+            if (time != null) rig.lorecue.db.record(DemoText.ITEM, time, DemoText.DURATION, System.currentTimeMillis(), null)
+            val screen = rig.askScreen(reach)
+            val before = rig.server.requests.size
+            call(screen, "ask", "Who?")
+            rig.waitFor("The question") { rig.lorecue.chat.pending(key) == null && rig.server.requests.size > before }
+            return JSONObject(rig.server.requests.last { it.first == "POST /v1/books/$key/ask" }.second).getInt("until")
+        }
+        assertEquals(0, sent(null))
+        assertEquals(0, sent(1.0))
+        val chapter = DemoText.starts[5]
+        assertEquals("just before the new chapter", chapter - 1, sent(DemoText.times[chapter] - 0.1))
+        assertEquals("its heading is being spoken", chapter, sent(DemoText.times[chapter] + 0.1))
+        assertEquals("the last sentence is being spoken", end - 1, sent(DemoText.DURATION - 3))
+        assertEquals(end, sent(DemoText.DURATION - 0.5))
     }
 
     /** A new text without its knowledge. The numbers no longer fit, so nothing may be shown from the old one. */
@@ -168,11 +288,35 @@ class SpoilerTest {
         assertTrue(rig.everyPage(again).values.flatten().none { "LATER" in it })
     }
 
+    /** The open last page counts from its first sentence on, turning it over or closing it finishes the book. */
     @Test
-    fun theLastPageIsTheEndOfTheBook() = ScreenRig().use { rig ->
-        rig.lorecue.read.setPosition(key, end - 1)
-        val reader = rig.reader(key, null)
-        assertEquals(end, reader.until(peek(reader, "text")))
+    fun theBookIsKnownOnceTheLastPageIsLeft() = ScreenRig().use { rig ->
+        for (leave in listOf("turn", "close")) {
+            rig.lorecue.read.setPosition(key, end - 1)
+            val reader = rig.reader(key, null)
+            val text = peek<io.github.gittezla.lorecue.core.ReadBook>(reader, "text")
+            val pages = peek<io.github.gittezla.lorecue.ui.ReaderPages>(reader, "pages")
+            assertEquals(pages.count - 1, peek<Int>(reader, "pageIndex"))
+            assertTrue("${reader.until(text)}", reader.until(text) <= end - 1)
+            // Turned back and forward again the page is open for the first time as before
+            call(reader, "turn", -1)
+            call(reader, "turn", 1)
+            val start = pages.firstSentence(pages.count - 1)
+            assertEquals(start, reader.until(text))
+            assertEquals(start, checkNotNull(Knowledge.load(rig.lorecue, key, title, StoredReach(rig.lorecue, key, ""))).until)
+            if (leave == "turn") {
+                call(reader, "turn", 1)
+                assertEquals(end, reader.until(text))
+            }
+            rig.open { LibraryScreen(it) }
+            assertEquals(leave, end, checkNotNull(Knowledge.load(rig.lorecue, key, title, StoredReach(rig.lorecue, key, ""))).until)
+        }
+        // Whoever opens it again and goes back in it is not at the end any more
+        val again = rig.reader(key, null)
+        val text = peek<io.github.gittezla.lorecue.core.ReadBook>(again, "text")
+        assertEquals(end, again.until(text))
+        call(again, "turn", -1)
+        assertTrue(again.until(text) < end)
         rig.lorecue.read.setPosition(key, DemoText.starts[3])
         val earlier = rig.reader(key, null)
         assertTrue(earlier.until(peek(earlier, "text")) <= DemoText.starts[3])

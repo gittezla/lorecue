@@ -69,7 +69,12 @@ class AccountTest {
         field.setText("my server")
         rig.tap(rig.text(R.string.lore_server_add))
         assertTrue(rig.texts().toString(), rig.shows(R.string.server_bad_address))
+        assertTrue("who gets the token", rig.shows(R.string.lore_server_token))
+        assertFalse(rig.shows(R.string.not_encrypted))
+        field.setText("https://lorecue.example.com")
+        assertFalse(rig.shows(R.string.not_encrypted))
         field.setText(rig.server.url)
+        assertTrue("http is named before anything goes there", rig.shows(R.string.not_encrypted))
         rig.tap(rig.text(R.string.lore_server_add))
         rig.waitFor("The library") { "Dracula" in rig.texts() }
         assertEquals(rig.server.url, rig.lorecue.prefs.loreUrl)
@@ -127,6 +132,6 @@ class AccountTest {
     @Test
     fun theQuestionBodyIsPlainJson() {
         val o = JSONObject(io.github.gittezla.lorecue.data.BookChat.request("Who?", 3, emptyList(), "v1"))
-        assertEquals(setOf("question", "sentence", "history", "version"), o.keys().asSequence().toSet())
+        assertEquals(setOf("question", "until", "history", "version"), o.keys().asSequence().toSet())
     }
 }

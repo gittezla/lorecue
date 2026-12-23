@@ -100,6 +100,9 @@ internal class ReaderScreen(
     private var active = -1
     private var imageHoldUntil = 0L
     private var readSentence = 0
+
+    /** The last page was read and turned over, so the whole book is known. */
+    private var finished = false
     private var marks: Set<Int> = emptySet()
 
     private var barsShown = true
@@ -329,6 +332,8 @@ internal class ReaderScreen(
     }
 
     override fun onClose() {
+        // Signed out in the meantime: there is nothing left the position would belong to
+        if (!following && !finished && lastPage() && pageIndex > 0 && !jump.hides(readSentence) && store.entry(key) != null) finish()
         closed = true
         generation++
         store.close(key)
@@ -363,6 +368,7 @@ internal class ReaderScreen(
             host.toast(R.string.full_page_hint)
         }
         repaginate()
+        finished = (mark?.sentence ?: 0) >= t.sentences.size
         onTick()
     }
 
@@ -522,13 +528,20 @@ internal class ReaderScreen(
         return (from until maxOf(until, from + 1)).joinToString(" ") { t.sentences[it] }
     }
 
-    private fun lastPage(): Boolean = pages?.let { it.count > 1 && pageIndex == it.count - 1 } == true
+    private fun lastPage(): Boolean = pages?.let { pageIndex == it.count - 1 } == true
 
-    /** Stores the reading position. On the last page it is the last sentence, which counts as the end of the book. */
+    /** Stores the reading position, the first sentence of the page. The page itself does not count as read yet. */
     private fun storePosition() {
         val t = text ?: return
-        val at = if (lastPage()) t.sentences.lastIndex else readSentence
-        store.setPosition(key, at, t.timeFor(at) ?: -1.0)
+        finished = false
+        store.setPosition(key, readSentence, t.timeFor(readSentence) ?: -1.0)
+    }
+
+    /** The last page is left for good, so the rest of the book counts as read as well. */
+    private fun finish() {
+        val t = text ?: return
+        finished = true
+        store.setPosition(key, t.sentences.size, t.timeFor(t.sentences.lastIndex) ?: -1.0)
     }
 
     // ---- Following the audio ----
@@ -581,6 +594,12 @@ internal class ReaderScreen(
     private fun turn(direction: Int) {
         val p = pages ?: return
         val to = pageIndex + direction
+        if (to == p.count && !finished && !following) {
+            jump = jump.turned()
+            finish()
+            host.toast(R.string.end_of_book)
+            renderBars()
+        }
         if (to !in 0 until p.count) return
         recap = false
         awaited = -1.0
@@ -807,15 +826,16 @@ internal class ReaderScreen(
     }
 
     /**
-     * How far the book is known: the shown sentence, and everything on the last page or in the last seconds of the
-     * audio. Whoever just jumped ahead and still has the way back only gets what was known before, see [ReadJump].
+     * How far the book is known: up to the first sentence of the page or the spoken one, and everything once the last
+     * page was turned over or the audio is over. Whoever just jumped ahead and still has the way back only gets what was
+     * known before, see [ReadJump].
      */
     override fun until(text: ReadBook): Int {
         val shown = shownSentence()
         return when {
             jump.hides(shown) -> jump.limit
             following && active >= 0 -> maxOf(shown, text.readUntil(heardTime()))
-            lastPage() -> text.sentences.size
+            finished && lastPage() -> text.sentences.size
             else -> shown
         }
     }

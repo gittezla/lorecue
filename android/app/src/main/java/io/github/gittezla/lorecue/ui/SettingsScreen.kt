@@ -147,7 +147,6 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
                 PlaybackService.instance?.unload()
                 host.background({
                     lorecue.downloads.deleteAll()
-                    lorecue.db.deleteAllFiles()
                     lorecue.read.all().forEach { lorecue.read.drop(it.key) }
                 }) { measure() }
             }

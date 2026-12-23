@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 import io.github.gittezla.lorecue.core.Book
 import io.github.gittezla.lorecue.core.Chapter
+import io.github.gittezla.lorecue.core.Conflict
 import io.github.gittezla.lorecue.core.HistoryEntry
 import io.github.gittezla.lorecue.core.ListenSession
 import io.github.gittezla.lorecue.core.LocalProgress
@@ -19,8 +20,20 @@ import io.github.gittezla.lorecue.core.Track
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Which version of a file the server sent, by the headers ETag and Last-Modified. Empty where it did not say. */
+data class FileVersion(val etag: String = "", val modified: String = "")
+
 /** An audio file that is downloaded or downloading. */
-data class FileRow(val itemId: String, val ino: String, val index: Int, val size: Long, val done: Long, val complete: Boolean, val path: String)
+data class FileRow(
+    val itemId: String,
+    val ino: String,
+    val index: Int,
+    val size: Long,
+    val done: Long,
+    val complete: Boolean,
+    val path: String,
+    val version: FileVersion = FileVersion(),
+)
 
 data class LogLine(val at: Long, val text: String)
 
@@ -29,7 +42,7 @@ data class LogLine(val at: Long, val text: String)
  * downloads and a short log. Every write is its own transaction and on disk at once (WAL), so nothing heard is
  * lost after a crash.
  */
-class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(context, name, null, 1), ProgressStore {
+class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(context, name, null, 2), ProgressStore {
 
     init {
         setWriteAheadLoggingEnabled(true)
@@ -56,15 +69,30 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
         db.execSQL("CREATE INDEX history_item ON history(itemId, id)")
         db.execSQL(
             "CREATE TABLE files(itemId TEXT NOT NULL, ino TEXT NOT NULL, idx INTEGER NOT NULL, size INTEGER NOT NULL, done INTEGER NOT NULL, " +
-                "complete INTEGER NOT NULL, path TEXT NOT NULL, PRIMARY KEY(itemId, ino))",
+                "complete INTEGER NOT NULL, path TEXT NOT NULL, etag TEXT NOT NULL DEFAULT '', modified TEXT NOT NULL DEFAULT '', PRIMARY KEY(itemId, ino))",
         )
         db.execSQL("CREATE TABLE log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, text TEXT NOT NULL)")
         // Listening time per day: what this phone counted (heard) and the server's statistics as last fetched (server_days)
         db.execSQL("CREATE TABLE heard(day TEXT PRIMARY KEY, seconds REAL NOT NULL)")
         db.execSQL("CREATE TABLE server_days(day TEXT PRIMARY KEY, seconds REAL NOT NULL)")
+        createSyncTables(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            createSyncTables(db)
+            for (column in listOf("etag", "modified")) db.execSQL("ALTER TABLE files ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
+    /** What a sync has to know after the app was restarted: open questions, and positions the server never confirmed. */
+    private fun createSyncTables(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE conflicts(itemId TEXT PRIMARY KEY, phoneTime REAL NOT NULL, time REAL NOT NULL, duration REAL NOT NULL, " +
+                "lastUpdate INTEGER NOT NULL, finished INTEGER NOT NULL)",
+        )
+        db.execSQL("CREATE TABLE sent(itemId TEXT NOT NULL, time REAL NOT NULL, PRIMARY KEY(itemId, time))")
+    }
 
     // ---- Positions (ProgressStore) ----
 
@@ -140,6 +168,7 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
             put("finished", if (clean) server.finished.int() else (old?.finished ?: false).int())
         }
         db.insertWithOnConflict("progress", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        forgetSync(db, itemId)
         clean
     }
 
@@ -158,7 +187,44 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
             put("finished", server.finished.int())
         }
         db.insertWithOnConflict("progress", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        forgetSync(db, itemId)
         true
+    }
+
+    override fun conflict(itemId: String): Conflict? = conflicts("WHERE itemId=?", arrayOf(itemId)).firstOrNull()
+
+    override fun conflicts(): List<Conflict> = conflicts("", null)
+
+    private fun conflicts(where: String, args: Array<String>?): List<Conflict> =
+        readableDatabase.rawQuery("SELECT itemId, phoneTime, time, duration, lastUpdate, finished FROM conflicts $where", args).use { c ->
+            c.map { Conflict(it.getString(0), it.getDouble(1), ServerProgress(it.getDouble(2), it.getDouble(3), it.getLong(4), it.getInt(5) != 0)) }
+        }
+
+    override fun saveConflict(conflict: Conflict) = tx { db ->
+        val s = conflict.server
+        db.execSQL(
+            "INSERT OR REPLACE INTO conflicts(itemId, phoneTime, time, duration, lastUpdate, finished) VALUES(?,?,?,?,?,?)",
+            arrayOf<Any>(conflict.itemId, conflict.phoneTime, s.time, s.duration, s.lastUpdate, s.finished.int()),
+        )
+    }
+
+    override fun dropConflict(itemId: String) = tx { it.execSQL("DELETE FROM conflicts WHERE itemId=?", arrayOf<Any>(itemId)) }
+
+    override fun settle(itemId: String, server: ServerProgress) = tx { db ->
+        db.execSQL("UPDATE progress SET baseTime=?, baseLastUpdate=? WHERE itemId=?", arrayOf<Any>(server.time, server.lastUpdate, itemId))
+        db.execSQL("DELETE FROM conflicts WHERE itemId=?", arrayOf<Any>(itemId))
+    }
+
+    override fun sent(itemId: String): List<Double> =
+        readableDatabase.rawQuery("SELECT time FROM sent WHERE itemId=?", arrayOf(itemId)).use { c -> c.map { it.getDouble(0) } }
+
+    override fun addSent(itemId: String, time: Double) = tx { it.execSQL("INSERT OR IGNORE INTO sent(itemId, time) VALUES(?,?)", arrayOf<Any>(itemId, time)) }
+
+    override fun clearSent(itemId: String) = tx { it.execSQL("DELETE FROM sent WHERE itemId=?", arrayOf<Any>(itemId)) }
+
+    private fun forgetSync(db: SQLiteDatabase, itemId: String) {
+        db.execSQL("DELETE FROM conflicts WHERE itemId=?", arrayOf<Any>(itemId))
+        db.execSQL("DELETE FROM sent WHERE itemId=?", arrayOf<Any>(itemId))
     }
 
     override fun addHistory(itemId: String, at: Long, time: Double, fromTime: Double?, note: Note) = tx { db ->
@@ -268,17 +334,17 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
     // ---- Downloads ----
 
     fun files(itemId: String): List<FileRow> =
-        readableDatabase.rawQuery("SELECT itemId, ino, idx, size, done, complete, path FROM files WHERE itemId=? ORDER BY idx", arrayOf(itemId)).use { c ->
+        readableDatabase.rawQuery("SELECT $FILE_COLS FROM files WHERE itemId=? ORDER BY idx", arrayOf(itemId)).use { c ->
             c.map { it.toFile() }
         }
 
     fun allFiles(): List<FileRow> =
-        readableDatabase.rawQuery("SELECT itemId, ino, idx, size, done, complete, path FROM files ORDER BY itemId, idx", null).use { c -> c.map { it.toFile() } }
+        readableDatabase.rawQuery("SELECT $FILE_COLS FROM files ORDER BY itemId, idx", null).use { c -> c.map { it.toFile() } }
 
     fun saveFile(f: FileRow) = tx { db ->
         db.execSQL(
-            "INSERT OR REPLACE INTO files(itemId, ino, idx, size, done, complete, path) VALUES(?,?,?,?,?,?,?)",
-            arrayOf<Any>(f.itemId, f.ino, f.index, f.size, f.done, f.complete.int(), f.path),
+            "INSERT OR REPLACE INTO files($FILE_COLS) VALUES(?,?,?,?,?,?,?,?,?)",
+            arrayOf<Any>(f.itemId, f.ino, f.index, f.size, f.done, f.complete.int(), f.path, f.version.etag, f.version.modified),
         )
     }
 
@@ -300,7 +366,7 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
 
     /** Deletes everything (signing out). The caller removes the files on disk. */
     fun wipe() = tx { db ->
-        for (t in listOf("books", "progress", "sessions", "history", "files", "log", "heard", "server_days")) db.execSQL("DELETE FROM $t")
+        for (t in listOf("books", "progress", "sessions", "history", "files", "log", "heard", "server_days", "conflicts", "sent")) db.execSQL("DELETE FROM $t")
     }
 
     // ---- Helpers ----
@@ -335,7 +401,7 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
         return Book(getString(0), getString(1), getString(2), getString(3), getString(4), getString(5), getDouble(6), getLong(7), tracks, chapters, getLong(10), getInt(11) != 0)
     }
 
-    private fun Cursor.toFile() = FileRow(getString(0), getString(1), getInt(2), getLong(3), getLong(4), getInt(5) != 0, getString(6))
+    private fun Cursor.toFile() = FileRow(getString(0), getString(1), getInt(2), getLong(3), getLong(4), getInt(5) != 0, getString(6), FileVersion(getString(7), getString(8)))
 
     private fun <T> Cursor.map(f: (Cursor) -> T): List<T> {
         val out = ArrayList<T>(count)
@@ -348,6 +414,7 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
     private fun Boolean.int() = if (this) 1 else 0
 
     private companion object {
+        const val FILE_COLS = "itemId, ino, idx, size, done, complete, path, etag, modified"
         const val PROGRESS_COLS = "itemId, time, duration, updatedAt, dirty, version, baseTime, baseLastUpdate, finished"
         const val BOOK_COLS = "id, libraryId, title, author, narrator, series, duration, addedAt, tracks, chapters, changedAt, ebook"
     }

@@ -61,6 +61,9 @@ object ProgressState {
     /** A book counts as finished this many seconds before its end, as it does on the server. */
     const val END_S = 10.0
 
+    /** The ending may still be spoken in those last seconds. Only this close to the end has everything been heard. */
+    const val HEARD_S = 1.0
+
     fun finished(b: Book?, p: LocalProgress?): Boolean {
         if (p == null) return false
         val duration = if (b != null && b.duration > 0) b.duration else p.duration
@@ -78,6 +81,12 @@ data class ServerProgress(
     val lastUpdate: Long,
     val finished: Boolean,
 )
+
+/**
+ * Phone and server moved on independently, and only the user can say which position counts. Kept until then.
+ * [phoneTime] is where the phone was when that was noticed, [server] is what the server had.
+ */
+data class Conflict(val itemId: String, val phoneTime: Double, val server: ServerProgress)
 
 /** A listening session for the server's statistics (`/api/session/local`). */
 data class ListenSession(
@@ -102,7 +111,8 @@ enum class Note(val key: String) {
     FROM_TEXT("from_text"),
     FROM_HISTORY("from_history"),
     FROM_SERVER("from_server"),
-    SERVER_NOT_USED("server_not_used"),
+    PHONE_POSITION("phone_position"),
+    SERVER_POSITION("server_position"),
     UNDO("undo"),
     MARKED_FINISHED("marked_finished"),
     RESTARTED("restarted");

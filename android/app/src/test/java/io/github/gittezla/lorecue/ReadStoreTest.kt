@@ -289,7 +289,7 @@ class ReadStoreTest {
         assertEquals(77L, s.position("e")?.at)
         assertEquals(listOf(1, 5), s.bookmarks("e").map { it.sentence })
         assertEquals(ReadJump(3, 1, 1), s.jump("e"))
-        assertEquals("answers move too, or they would count for too early a place", 3, BookChat.parse(s.chat("e")).single().sentence)
+        assertEquals("answers move too, or they would count for too early a place", 3, BookChat.parse(s.chat("e")).single().until)
     }
 
     /** While the reader is open its version stays, after that the new one may come. */

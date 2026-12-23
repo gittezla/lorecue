@@ -9,10 +9,16 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.gittezla.lorecue.R
+import io.github.gittezla.lorecue.core.ChatTurn
+import io.github.gittezla.lorecue.data.Asked
 import io.github.gittezla.lorecue.data.BookChat
 import io.github.gittezla.lorecue.data.ChatFailure
 
-/** Questions about a book. Every question takes the position along, and the answer ends there. */
+/**
+ * Questions about a book. Every question takes along how much of the book is known, and the answer ends there. After
+ * going back in the book, whatever was asked further on is hidden until that place is reached again. Nothing of the
+ * conversation is drawn before the position is known.
+ */
 internal class AskScreen(host: Shell, private val key: String, private val title: String, private val reach: Reach) : Screen(host) {
     override val showsMini = false
 
@@ -33,7 +39,17 @@ internal class AskScreen(host: Shell, private val key: String, private val title
         minimumHeight = ctx.dp(TOUCH)
     }
     private val send = ctx.iconButton(R.drawable.ic_send, s(R.string.send), color = R.color.on_accent) { ask(input.text.toString()) }.apply { background = ctx.round(R.color.accent) }
-    private val listener: (String) -> Unit = { if (it == key) render(toEnd = true) }
+    private val listener: (String) -> Unit = { if (it == key) refresh(toEnd = true) }
+
+    /** The text is not there, neither on the phone nor on the server. */
+    private var failed = false
+
+    /** What the page shows right now, so that a tick only draws when the position changes something. */
+    private var shown: Shown? = null
+    private var shownUntil = -1
+
+    /** The part of the conversation that belongs to what is known at the moment. */
+    private data class Shown(val turns: List<ChatTurn>, val pending: Asked?, val failure: ChatFailure?, val waiting: Boolean, val hidden: Boolean)
 
     override val view: View = ctx.column {
         // Otherwise the keyboard field has the focus from the start
@@ -51,11 +67,38 @@ internal class AskScreen(host: Shell, private val key: String, private val title
 
     override fun onShow() {
         lorecue.chat.listeners.addIfAbsent(listener)
-        render(toEnd = true)
-        if (known == null) host.background({ Knowledge.load(lorecue, key, title, reach) }) {
-            known = it
-            render(toEnd = false)
+        refresh(toEnd = true)
+    }
+
+    override fun onTick() {
+        val until = known?.until ?: return
+        if (until == shownUntil) return
+        shownUntil = until
+        if (look() != shown) render(toEnd = false)
+    }
+
+    /** Draws the page. If the text was replaced its sentences count differently, then it is loaded first. */
+    private fun refresh(toEnd: Boolean) {
+        if (known?.text?.version != lorecue.read.version(key)) {
+            known = null
+            host.background({ Knowledge.load(lorecue, key, title, reach) }) {
+                known = it
+                failed = it == null
+                render(toEnd)
+            }
         }
+        render(toEnd)
+    }
+
+    private fun look(): Shown? {
+        val until = known?.until ?: return null
+        val all = lorecue.chat.turns(key)
+        val pending = lorecue.chat.pending(key)
+        val failure = lorecue.chat.failure(key)
+        val turns = all.filter { it.until <= until }
+        val open = pending?.takeIf { it.until <= until }
+        val broken = failure?.takeIf { it.until <= until }
+        return Shown(turns, open, broken, pending != null, turns.size < all.size || open != pending || broken != failure)
     }
 
     override fun onHide() {
@@ -63,26 +106,32 @@ internal class AskScreen(host: Shell, private val key: String, private val title
     }
 
     private fun ask(question: String) {
-        val k = known ?: return host.toast(R.string.loading)
+        val k = known ?: return host.toast(if (failed) R.string.text_failed else R.string.loading)
         // The position of this moment, not the one from when the page was opened
-        if (lorecue.chat.ask(key, question, questionSentence(k.text, k.until))) {
+        if (lorecue.chat.ask(key, question, k.until)) {
             input.text.clear()
             render(toEnd = true)
         }
     }
 
     private fun render(toEnd: Boolean) {
-        val turns = lorecue.chat.turns(key)
-        val pending = lorecue.chat.pending(key)
-        val failure = lorecue.chat.failure(key)
-        clear.visibility = if (turns.isEmpty()) View.GONE else View.VISIBLE
-        send.isEnabled = pending == null
-        send.alpha = if (pending == null) 1f else 0.4f
+        val now = look()
+        shown = now
+        val turns = now?.turns.orEmpty()
+        val ready = now != null && !now.waiting
+        clear.visibility = if (now == null || turns.isEmpty() && !now.hidden) View.GONE else View.VISIBLE
+        send.isEnabled = ready
+        send.alpha = if (ready) 1f else 0.4f
         page.content.removeAllViews()
         page.content.apply {
             add(ctx.text(title, Type.LABEL, R.color.ink_muted))
             add(ctx.text(s(R.string.ask_limit), Type.SMALL, R.color.ink_muted), top = 4)
-            if (turns.isEmpty() && pending == null) {
+            if (now == null) {
+                add(ctx.text(s(if (failed) R.string.text_failed else R.string.loading), Type.LABEL, R.color.ink_muted), top = 20)
+                return@apply
+            }
+            if (now.hidden) add(ctx.text(s(R.string.ask_hidden), Type.SMALL, R.color.ink_muted), top = 12)
+            if (turns.isEmpty() && !now.waiting) {
                 for (example in listOf(R.string.ask_example_1, R.string.ask_example_2, R.string.ask_example_3)) {
                     add(ctx.button(s(example), Kind.OUTLINED) { ask(s(example)) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, top = if (example == R.string.ask_example_1) 20 else 8)
                 }
@@ -90,19 +139,19 @@ internal class AskScreen(host: Shell, private val key: String, private val title
             for (t in turns) {
                 question(t.question)
                 prose(t.answer, top = 8, selectable = true)
-                val where = t.chapter.ifBlank { known?.text?.chapterTitle(t.sentence).orEmpty() }
+                val where = t.chapter.ifBlank { known?.text?.chapterTitle((t.until - 1).coerceAtLeast(0)).orEmpty() }
                 if (where.isNotEmpty()) add(ctx.text(s(R.string.asked_in, where), Type.SMALL, R.color.ink_muted), top = 8)
             }
-            if (pending != null) {
-                question(pending)
+            if (now.waiting) {
+                now.pending?.let { question(it.question) }
                 add(ctx.text(s(R.string.ask_waiting), Type.LABEL, R.color.ink_muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, top = 8)
-            } else if (failure != null) {
+            } else now.failure?.let { failure ->
                 question(failure.question)
                 add(ctx.text(explain(failure), Type.LABEL, R.color.danger), top = 8)
                 add(ctx.button(s(R.string.ask_again), Kind.OUTLINED) { ask(failure.question) }, WRAP, top = 8)
             }
         }
-        if (toEnd && turns.isNotEmpty() || pending != null) page.post { page.fullScroll(View.FOCUS_DOWN) }
+        if (toEnd && (turns.isNotEmpty() || now?.pending != null)) page.post { page.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun LinearLayout.question(text: String) {

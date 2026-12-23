@@ -25,16 +25,26 @@ import io.github.gittezla.lorecue.core.ApiException
 import io.github.gittezla.lorecue.core.AuthException
 import io.github.gittezla.lorecue.core.Book
 import io.github.gittezla.lorecue.core.Track
+import io.github.gittezla.lorecue.Owner
 import io.github.gittezla.lorecue.data.FileRow
+import io.github.gittezla.lorecue.data.FileVersion
+import okhttp3.Call
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Audiobooks for listening offline. The files are in the private storage of the app. */
+/**
+ * Audiobooks for listening offline. The files are in the private storage of the app.
+ *
+ * Every download belongs to the account and server it was started with. Before anything is deleted the running work is
+ * stopped and waited for, and whatever it stores goes through [Job.keep], which refuses once the account has changed.
+ */
 class Downloads(private val lorecue: Lorecue) {
     enum class State { NONE, PARTIAL, RUNNING, DONE }
 
@@ -45,6 +55,61 @@ class Downloads(private val lorecue: Lorecue) {
     private val dir = File(lorecue.app.filesDir, "audio")
     internal val running: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val listeners = CopyOnWriteArraySet<(String) -> Unit>()
+
+    /** One run of a [DownloadWorker]. */
+    internal inner class Job(val itemId: String, val owner: Owner) {
+        @Volatile
+        private var stopped = false
+
+        @Volatile
+        private var call: Call? = null
+        internal val ended = CountDownLatch(1)
+
+        /** Stops the work wherever it is. A request that waits for data ends at once. */
+        fun stop() {
+            stopped = true
+            call?.cancel()
+        }
+
+        fun execute(call: Call): Response {
+            this.call = call
+            if (stopped) call.cancel()
+            return call.execute()
+        }
+
+        fun check() {
+            if (stopped || lorecue.owner != owner) throw Stopped()
+        }
+
+        /** Runs [store] if the download still counts. Nobody deletes files or rows in the meantime. */
+        fun <T> keep(store: () -> T): T = synchronized(gate) {
+            check()
+            store()
+        }
+    }
+
+    /** The download was cancelled, or the account it belongs to is no longer signed in. */
+    internal class Stopped : IOException("stopped")
+
+    private val gate = Any()
+    private val jobs: MutableSet<Job> = ConcurrentHashMap.newKeySet()
+
+    /** null if the account [owner] is not the one that is signed in. */
+    internal fun begin(itemId: String, owner: Owner): Job? = synchronized(gate) {
+        if (lorecue.owner == owner) Job(itemId, owner).also { jobs += it } else null
+    }
+
+    internal fun end(job: Job) {
+        jobs -= job
+        job.ended.countDown()
+    }
+
+    /** Stops the running work and waits until it has ended. After that none of it stores anything any more. */
+    private fun stop(which: (Job) -> Boolean) {
+        val ending = synchronized(gate) { jobs.filter(which).onEach { it.stop() } }
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(STOP_S)
+        for (job in ending) job.ended.await(until - System.nanoTime(), TimeUnit.NANOSECONDS)
+    }
 
     /** Why the download of a book last stopped, if the user has to do something about it. */
     private val problems = ConcurrentHashMap<String, String>()
@@ -87,9 +152,10 @@ class Downloads(private val lorecue: Lorecue) {
         lorecue.db.files(itemId).firstOrNull { it.ino == ino && it.complete }?.let { File(it.path) }?.takeIf { it.exists() }
 
     fun start(book: Book) {
+        val owner = lorecue.owner ?: return failed(book.id, lorecue.app.getString(R.string.download_sign_in))
         problems -= book.id
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setInputData(Data.Builder().putString("itemId", book.id).build())
+            .setInputData(Data.Builder().putString("itemId", book.id).putString("server", owner.server).putString("user", owner.user).build())
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_S, TimeUnit.SECONDS)
             .addTag(TAG)
@@ -124,19 +190,31 @@ class Downloads(private val lorecue: Lorecue) {
         running -= itemId
         problems -= itemId
         lorecue.io.execute {
-            // Only once the work knows it is cancelled will it add no more rows
             runCatching { cancelled.result.get(5, TimeUnit.SECONDS) }
-            lorecue.db.deleteFiles(itemId)
-            File(dir, itemId).deleteRecursively()
+            stop { it.itemId == itemId }
+            synchronized(gate) {
+                lorecue.db.deleteFiles(itemId)
+                File(dir, itemId).deleteRecursively()
+            }
             changed(itemId)
         }
     }
 
-    fun deleteAll() {
-        runCatching { WorkManager.getInstance(lorecue.app).cancelAllWorkByTag(TAG) }
+    /** Cancels every download and waits for the end of the running one. Blocks. */
+    fun stopAll() {
+        runCatching { WorkManager.getInstance(lorecue.app).cancelAllWorkByTag(TAG).result.get(5, TimeUnit.SECONDS) }
+        stop { true }
         running.clear()
         problems.clear()
-        dir.deleteRecursively()
+    }
+
+    /** Stops everything and deletes all files. Blocks. */
+    fun deleteAll() {
+        stopAll()
+        synchronized(gate) {
+            lorecue.db.deleteAllFiles()
+            dir.deleteRecursively()
+        }
     }
 
     fun usedBytes(): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
@@ -146,19 +224,39 @@ class Downloads(private val lorecue: Lorecue) {
     companion object {
         const val TAG = "download"
         private const val RETRY_S = 30L
+
+        /** A cover is the only request that cannot be cancelled, and it ends by itself before this. */
+        private const val STOP_S = 25L
     }
 }
 
-/** Downloads the files of a book one after the other and resumes where it was interrupted. */
+/**
+ * Downloads the files of a book one after the other. After an interruption it goes on where it stopped, but only if the
+ * server still has the same version of the file. Otherwise that file starts again from the beginning.
+ */
 class DownloadWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+
+    @Volatile
+    private var job: Downloads.Job? = null
 
     override fun doWork(): Result {
         val lorecue = Lorecue.get(applicationContext)
         val itemId = inputData.getString("itemId") ?: return Result.failure()
         val downloads = lorecue.downloads
+        val owner = Owner(inputData.getString("server").orEmpty(), inputData.getString("user").orEmpty())
+        val job = downloads.begin(itemId, owner)
+        this.job = job
+        if (isStopped) job?.stop()
+        if (job == null) {
+            lorecue.log("A download was dropped because its account is not signed in")
+            downloads.running -= itemId
+            downloads.changed(itemId)
+            return Result.failure()
+        }
         downloads.running += itemId
         try {
-            val book = lorecue.db.book(itemId)?.takeIf { it.hasDetail } ?: lorecue.refreshBook(itemId)
+            val book = lorecue.db.book(itemId)?.takeIf { it.hasDetail } ?: refresh(lorecue, job)
+            job.check()
             runCatching { lorecue.covers.fetch(itemId) }
             runCatching { setForegroundAsync(foreground(book.title, 0)).get() }
             val have = lorecue.db.files(itemId).filterNot { row -> book.tracks.any { it.ino == row.ino && replaced(row, it.size) } }.sumOf { it.done }
@@ -169,8 +267,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : Worker(contex
             val total = book.tracks.sumOf { it.size }.coerceAtLeast(1)
             var before = 0L
             for (track in book.tracks) {
-                if (isStopped) return Result.failure()
-                fetch(lorecue, book, track) { doneInTrack ->
+                fetch(lorecue, job, book, track) { doneInTrack ->
                     val percent = ((before + doneInTrack) * 100 / total).toInt().coerceIn(0, 100)
                     runCatching { setForegroundAsync(foreground(book.title, percent)) }
                     downloads.changed(itemId)
@@ -179,6 +276,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : Worker(contex
             }
             lorecue.log("Downloaded ${book.title}")
             return Result.success()
+        } catch (_: Downloads.Stopped) {
+            return Result.failure()
+        } catch (_: ChangedException) {
+            // The list of tracks is out of date. Fetch it, then try again
+            if (isStopped || runCatching { refresh(lorecue, job) }.isFailure) return Result.failure()
+            return Result.retry()
         } catch (e: AuthException) {
             lorecue.log("The download waits for a new sign-in")
             return Result.failure()
@@ -196,56 +299,109 @@ class DownloadWorker(context: Context, params: WorkerParameters) : Worker(contex
             return if (isStopped) Result.failure() else Result.retry()
         } finally {
             downloads.running -= itemId
+            downloads.end(job)
             downloads.changed(itemId)
         }
     }
 
-    private fun fetch(lorecue: Lorecue, book: Book, track: Track, progress: (Long) -> Unit) {
+    /** WorkManager calls this when somebody cancels the work or the network is gone. */
+    override fun onStopped() {
+        job?.stop()
+    }
+
+    private fun refresh(lorecue: Lorecue, job: Downloads.Job): Book {
+        job.check()
+        val book = lorecue.api.item(job.itemId)
+        job.keep { lorecue.db.saveBook(book) }
+        lorecue.downloads.dropForeign(book)
+        return book
+    }
+
+    private fun fetch(lorecue: Lorecue, job: Downloads.Job, book: Book, track: Track, progress: (Long) -> Unit) {
         val file = lorecue.downloads.target(book.id, track)
         val row = lorecue.db.files(book.id).firstOrNull { it.ino == track.ino }
         if (row?.complete == true && file.exists()) return
-        file.parentFile?.mkdirs()
         var have = if (file.exists()) file.length() else 0L
-        // The server changed the file since the interruption, the old beginning does not fit the new rest
-        if ((row != null && replaced(row, track.size)) || (track.size > 0 && have > track.size)) have = 0
-        val builder = Request.Builder().url(lorecue.api.fileUrl(book.id, track.ino))
-        if (have > 0) builder.header("Range", "bytes=$have-")
-        lorecue.api.media.newCall(builder.build()).execute().use { response ->
-            if (response.code == 416 && track.size > 0 && have == track.size) {
-                // The file was complete already
-                lorecue.db.saveFile(FileRow(book.id, track.ino, track.index, have, have, true, file.path))
-                return
+        // Without a known version nobody can tell whether the beginning fits the rest
+        if (row == null || condition(row.version) == null || replaced(row, track.size) || (track.size > 0 && have > track.size)) have = 0
+        if (have > 0 && resume(lorecue, job, book, track, file, row!!, have, progress)) return
+        get(lorecue, job, book, track, null).use { response ->
+            if (response.code != 200) throw IOException("status ${response.code} for a whole file")
+            store(lorecue, job, book, track, file, response, 0, response.body.contentLength(), progress)
+        }
+    }
+
+    /** Fetches the rest behind [have] bytes. false if the server has another version, so the beginning is of no use. */
+    private fun resume(lorecue: Lorecue, job: Downloads.Job, book: Book, track: Track, file: File, row: FileRow, have: Long, progress: (Long) -> Unit): Boolean {
+        // The last byte again if all are there. The answer then still tells the version and the length
+        val from = if (track.size > 0) minOf(have, track.size - 1) else have
+        return get(lorecue, job, book, track, from to checkNotNull(condition(row.version))).use { response ->
+            val range = contentRange(response.header("Content-Range"))
+            when {
+                // It sends the whole file: another version, or a server that cannot resume
+                response.code == 200 -> store(lorecue, job, book, track, file, response, 0, response.body.contentLength(), progress)
+                response.code != 206 || range == null || range.first != from || range.second != row.size || !sameVersion(row.version, version(response)) -> return false
+                else -> store(lorecue, job, book, track, file, response, from, range.second, progress)
             }
-            if (!response.isSuccessful) throw ApiException(response.code, "status ${response.code} for file ${track.index + 1}")
-            if (response.code != 206) have = 0
-            val expected = if (track.size > 0) track.size else have + response.body.contentLength().coerceAtLeast(0)
-            RandomAccessFile(file, "rw").use { out ->
-                out.setLength(have)
-                out.seek(have)
-                val buffer = ByteArray(256 * 1024)
-                var lastNote = 0L
-                response.body.byteStream().use { input ->
-                    while (true) {
-                        if (isStopped) throw IOException("cancelled")
-                        val n = input.read(buffer)
-                        // Cancelled and deleted while waiting for data: no row for a file that no longer exists
-                        if (isStopped) throw IOException("cancelled")
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
-                        have += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastNote > 1000) {
-                            lastNote = now
-                            lorecue.db.saveFile(FileRow(book.id, track.ino, track.index, expected, have, false, file.path))
-                            progress(have)
-                        }
+            true
+        }
+    }
+
+    /** Asks for a file, or with [rest] for what follows a position as long as the version is still that one. */
+    private fun get(lorecue: Lorecue, job: Downloads.Job, book: Book, track: Track, rest: Pair<Long, String>?): Response {
+        job.check()
+        // The server the download was started with. Without the encoding, OkHttp would unpack and hide the length
+        val builder = Request.Builder().url(lorecue.api.fileUrl(book.id, track.ino, job.owner.server)).header("Accept-Encoding", "identity")
+        if (rest != null) builder.header("Range", "bytes=${rest.first}-").header("If-Range", rest.second)
+        val response = job.execute(lorecue.api.media.newCall(builder.build()))
+        if (response.isSuccessful || (rest != null && response.code == 416)) return response
+        response.close()
+        if (response.code == 401) throw AuthException("The sign-in has expired")
+        throw ApiException(response.code, "status ${response.code} for file ${track.index + 1}")
+    }
+
+    /** Writes the body behind the first [from] bytes. [length] is the size of the whole file, negative if unknown. */
+    private fun store(lorecue: Lorecue, job: Downloads.Job, book: Book, track: Track, file: File, response: Response, from: Long, length: Long, progress: (Long) -> Unit) {
+        if (track.size > 0 && length >= 0 && length != track.size) throw ChangedException()
+        val expected = if (track.size > 0) track.size else length.coerceAtLeast(0)
+        val version = version(response)
+        fun row(done: Long, complete: Boolean) = FileRow(book.id, track.ino, track.index, if (complete) done else expected, done, complete, file.path, version)
+        val out = job.keep {
+            file.parentFile?.mkdirs()
+            // Shorten the file before noting the new version, or an old beginning could count as part of it
+            RandomAccessFile(file, "rw").apply {
+                setLength(from)
+                seek(from)
+                lorecue.db.saveFile(row(from, false))
+            }
+        }
+        var have = from
+        out.use {
+            val buffer = ByteArray(256 * 1024)
+            var lastNote = 0L
+            response.body.byteStream().use { input ->
+                while (true) {
+                    val n = input.read(buffer)
+                    if (isStopped) throw Downloads.Stopped()
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    have += n
+                    val now = System.currentTimeMillis()
+                    if (now - lastNote > 1000) {
+                        lastNote = now
+                        job.keep { lorecue.db.saveFile(row(have, false)) }
+                        progress(have)
                     }
                 }
             }
-            if (expected > 0 && have != expected) throw IOException("incomplete file ($have of $expected bytes)")
-            lorecue.db.saveFile(FileRow(book.id, track.ino, track.index, have, have, true, file.path))
-            progress(have)
         }
+        if (expected > 0 && have != expected) throw IOException("incomplete file ($have of $expected bytes)")
+        job.keep {
+            // Deleted in the meantime because the server replaced it
+            if (file.length() != have) throw ChangedException()
+            lorecue.db.saveFile(row(have, true))
+        }
+        progress(have)
     }
 
     private fun foreground(title: String, percent: Int): ForegroundInfo {
@@ -266,6 +422,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : Worker(contex
         const val CHANNEL = "downloads"
     }
 }
+
+/** The file on the server is not the one from the list of tracks. */
+private class ChangedException : IOException("The server has another version of this file")
+
+private fun version(response: Response) = FileVersion(response.header("ETag").orEmpty(), response.header("Last-Modified").orEmpty())
+
+/** What goes into If-Range. A weak ETag is not allowed there, so the date takes its place. null if there is neither. */
+internal fun condition(v: FileVersion): String? = v.etag.takeIf { it.startsWith("\"") } ?: v.modified.ifEmpty { null }
+
+/** Does the answer belong to the version the beginning came from? Whatever both of them say has to be equal. */
+internal fun sameVersion(old: FileVersion, new: FileVersion): Boolean =
+    (old.etag.isEmpty() || new.etag.isEmpty() || old.etag == new.etag) && (old.modified.isEmpty() || new.modified.isEmpty() || old.modified == new.modified)
+
+/** First byte and full length from a header such as "bytes 100-199/200", null if one of them is missing. */
+internal fun contentRange(header: String?): Pair<Long, Long>? =
+    header?.let { Regex("""bytes (\d+)-\d+/(\d+)""").matchEntire(it.trim()) }?.let { m -> (m.groupValues[1].toLongOrNull() ?: return null) to (m.groupValues[2].toLongOrNull() ?: return null) }
 
 /** Is another try worth it? Yes for server errors and "too many requests", not for a clear no such as 404. */
 internal fun retryLater(code: Int): Boolean = code == 429 || code in 500..599

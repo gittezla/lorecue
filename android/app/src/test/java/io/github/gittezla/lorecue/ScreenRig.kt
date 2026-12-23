@@ -222,7 +222,7 @@ internal class ScreenRig(private val folder: String = "", signedIn: Boolean = tr
     companion object {
         const val DAY = 86_400_000L
 
-        /** "I bind my honour to you that I am done with him in this world." */
-        val SPOKEN = DemoText.sentence(4, "I bind my honour")
+        /** At the dinner in chapter 3. Early enough in the book that the pictures give nothing away. */
+        val SPOKEN = DemoText.sentence(2, "Where Utterson was liked")
     }
 }

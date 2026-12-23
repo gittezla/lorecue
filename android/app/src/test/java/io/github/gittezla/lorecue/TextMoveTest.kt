@@ -46,7 +46,17 @@ class TextMoveTest {
         val new = book("The harbour lay in fog.", "Yes.", "Lanyon came on board.", times = doubleArrayOf(1.0, 4.0, 6.0))
         val moved = TextMove.moved(old, new, BackupBook(ReadMark(4, 7), turns = listOf(ChatTurn("q", "a", 4, "One", 1))))
         assertEquals(6.0, moved.position!!.time, 0.0)
-        assertEquals(2, moved.turns.single().sentence)
+        assertEquals(2, moved.turns.single().until)
+    }
+
+    /** Read to the end stays read to the end, however many sentences the new version has. */
+    @Test
+    fun theEndStaysTheEnd() {
+        val new = book("The harbour lay in fog.", "Yes.", "Lanyon came on board.")
+        val moved = TextMove.moved(old, new, BackupBook(ReadMark(7, 7), turns = listOf(ChatTurn("q", "a", 7, "One", 1))))
+        assertEquals(3, moved.position?.sentence)
+        assertEquals(3, moved.turns.single().until)
+        assertEquals(3, TextMove.moved(null, new, moved).position?.sentence)
     }
 
     /** Read up to 100, then to 5000, then to 3000. Known is still only what came before 100. */

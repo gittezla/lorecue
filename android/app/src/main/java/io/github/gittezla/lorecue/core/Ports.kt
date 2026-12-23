@@ -36,15 +36,29 @@ interface ProgressStore {
 
     /**
      * The server now has [server], and that is our state: remember it as the shared state. The "changed" mark is
-     * only removed if nothing was added since [expectVersion].
+     * only removed if nothing was added since [expectVersion]. Ends a conflict and forgets [sent].
      */
     fun commitSynced(itemId: String, expectVersion: Long, server: ServerProgress): Boolean
 
     /**
      * Take over the server's state. Only works if nothing was added since [expectVersion] and nothing is waiting
-     * to be sent; otherwise everything stays as it is.
+     * to be sent; otherwise everything stays as it is. Ends a conflict and forgets [sent].
      */
     fun adoptServer(itemId: String, expectVersion: Long, server: ServerProgress): Boolean
+
+    /** The open question about a book, null if there is none. */
+    fun conflict(itemId: String): Conflict?
+    fun conflicts(): List<Conflict>
+    fun saveConflict(conflict: Conflict)
+    fun dropConflict(itemId: String)
+
+    /** The user has seen [server] and decided: it becomes the shared state, position and "changed" mark stay. Ends the conflict. */
+    fun settle(itemId: String, server: ServerProgress)
+
+    /** Positions on their way to the server without a confirmation so far. If one of them is there, it is our own. */
+    fun sent(itemId: String): List<Double>
+    fun addSent(itemId: String, time: Double)
+    fun clearSent(itemId: String)
 
     fun addHistory(itemId: String, at: Long, time: Double, fromTime: Double?, note: Note)
 

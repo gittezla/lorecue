@@ -22,6 +22,7 @@ import io.github.gittezla.lorecue.core.Backup
 import io.github.gittezla.lorecue.core.Book
 import io.github.gittezla.lorecue.core.BookTimeline
 import io.github.gittezla.lorecue.core.Note
+import io.github.gittezla.lorecue.core.ServerProgress
 import io.github.gittezla.lorecue.core.SyncEvent
 import io.github.gittezla.lorecue.core.TimeText
 import io.github.gittezla.lorecue.sync.SyncReason
@@ -305,18 +306,19 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
             lorecue.sync.notices.remove(e)
             showNotice()
         }
-        fun go(time: Double, note: Note) = {
-            moveTo(e.itemId, time, note)
+        fun server(state: ServerProgress) = {
+            lorecue.sync.takeServer(e.itemId, state) { moveTo(e.itemId, state.time, Note.FROM_SERVER) }
             dismiss()
         }
-        val action = when (e) {
-            is SyncEvent.Adopted -> R.string.undo to go(e.from, Note.UNDO)
-            is SyncEvent.ConflictKept -> R.string.notice_take_server to go(e.serverTime, Note.FROM_SERVER)
-            is SyncEvent.Deferred -> R.string.notice_jump_there to go(e.serverTime, Note.FROM_SERVER)
-            is SyncEvent.Pushed -> null
+        val actions = when (e) {
+            is SyncEvent.Adopted -> listOf(R.string.undo to { moveTo(e.itemId, e.from, Note.UNDO); dismiss() }, R.string.ok to dismiss)
+            // No way to close this one: until somebody decides, the book is not synced
+            is SyncEvent.Conflict -> listOf(R.string.notice_keep_phone to { lorecue.sync.keepPhone(e); dismiss() }, R.string.notice_take_server to server(e.server))
+            is SyncEvent.Deferred -> listOf(R.string.notice_jump_there to server(e.server), R.string.ok to dismiss)
+            is SyncEvent.Pushed -> emptyList()
         }
         val said = lorecue.sync.describe(e)
-        notice(said.title, said.text, *listOfNotNull(action, R.string.ok to dismiss).toTypedArray())
+        notice(said.title, said.text, *actions.toTypedArray())
     }
 
     private fun notice(title: String, text: String, vararg actions: Pair<Int, () -> Unit>) {

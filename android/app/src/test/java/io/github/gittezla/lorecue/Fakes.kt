@@ -1,6 +1,7 @@
 package io.github.gittezla.lorecue
 
 import io.github.gittezla.lorecue.core.ApiException
+import io.github.gittezla.lorecue.core.Conflict
 import io.github.gittezla.lorecue.core.Days
 import io.github.gittezla.lorecue.core.HistoryEntry
 import io.github.gittezla.lorecue.core.ListenSession
@@ -82,6 +83,8 @@ class MemoryStore : ProgressStore {
             finished = if (clean) server.finished else old.finished,
             duration = if (old.duration > 0) old.duration else server.duration,
         )
+        questions.remove(itemId)
+        clearSent(itemId)
         return clean
     }
 
@@ -96,7 +99,36 @@ class MemoryStore : ProgressStore {
             baseLastUpdate = server.lastUpdate,
             finished = server.finished,
         )
+        questions.remove(itemId)
+        clearSent(itemId)
         return true
+    }
+
+    private val questions = LinkedHashMap<String, Conflict>()
+    private val sent = HashMap<String, Set<Double>>()
+
+    override fun conflict(itemId: String) = questions[itemId]
+    override fun conflicts() = questions.values.toList()
+    override fun saveConflict(conflict: Conflict) {
+        questions[conflict.itemId] = conflict
+    }
+
+    override fun dropConflict(itemId: String) {
+        questions.remove(itemId)
+    }
+
+    override fun settle(itemId: String, server: ServerProgress) {
+        rows[itemId]?.let { rows[itemId] = it.copy(baseTime = server.time, baseLastUpdate = server.lastUpdate) }
+        questions.remove(itemId)
+    }
+
+    override fun sent(itemId: String) = sent[itemId].orEmpty().toList()
+    override fun addSent(itemId: String, time: Double) {
+        sent[itemId] = sent[itemId].orEmpty() + time
+    }
+
+    override fun clearSent(itemId: String) {
+        sent.remove(itemId)
     }
 
     override fun addHistory(itemId: String, at: Long, time: Double, fromTime: Double?, note: Note) {
@@ -122,6 +154,9 @@ class FakeAbs(private val wall: () -> Long) : ServerApi {
 
     /** The server stores a wrong position, to check that writes are read back. */
     var corruptWrites = false
+
+    /** Runs once after the next session has arrived. */
+    var afterSession: (() -> Unit)? = null
     var calls = 0
     val writes = ArrayList<String>()
 
@@ -173,6 +208,7 @@ class FakeAbs(private val wall: () -> Long) : ServerApi {
             apply(session.itemId, session.time, durations[session.itemId] ?: 0.0, session.updatedAt)
             writes += "session ${session.itemId} ${session.time}"
         }
+        afterSession?.also { afterSession = null }?.invoke()
         return true
     }
 

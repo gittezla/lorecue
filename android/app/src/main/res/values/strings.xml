@@ -20,7 +20,7 @@
     <string name="loading">Loading</string>
     <string name="search">Search</string>
     <string name="settings">Settings</string>
-    <string name="not_encrypted">This connection is not encrypted. Anyone on the same network could read your password and what you read. That is usually fine at home, but not on the internet.</string>
+    <string name="not_encrypted">This address uses http, so the connection is not encrypted. That is common inside your own network. Away from home, only use it over HTTPS or a VPN.</string>
     <string name="not_encrypted_short">not encrypted</string>
 
     <!-- Connection problems -->
@@ -44,7 +44,7 @@
     <string name="sign_in_privacy">Your password goes to this server only and is not stored on the phone.</string>
     <string name="sign_in_incomplete">Fill in the address, user name and password.</string>
     <string name="sign_in_running">Signing in</string>
-    <string name="sign_in_confirm_plain">This server has no encryption. Tap Sign in again to connect anyway.</string>
+    <string name="sign_in_confirm_plain">This server only offers http. Tap Sign in again to use it.</string>
     <string name="sign_in_wrong">Wrong user name or password.</string>
     <string name="sign_in_too_often">Too many attempts. Wait a few minutes and try again.</string>
     <string name="sign_in_old_server">This Audiobookshelf version is too old. Lorecue needs version 2.26 or newer.</string>
@@ -65,8 +65,9 @@
     <string name="lore_server_add">Add server</string>
     <string name="lore_server_skip">Skip for now</string>
     <string name="lore_server_account">It uses your Audiobookshelf account, so there is nothing else to sign in to.</string>
+    <string name="lore_server_token">This server receives your Audiobookshelf access token. Only enter one that you run yourself.</string>
     <string name="lore_server_checking">Checking the server</string>
-    <string name="lore_server_confirm_plain">This server has no encryption. Tap Add server again to use it anyway.</string>
+    <string name="lore_server_confirm_plain">This server only offers http. Tap Add server again to use it.</string>
     <string name="lore_server_added">Lorecue server added</string>
     <string name="lore_server_set_up">Set up a Lorecue server</string>
     <string name="lore_server_can_ask">Text, book knowledge and questions</string>
@@ -122,6 +123,7 @@
     <string name="marked_finished">Marked as finished</string>
     <string name="marked_finished_from">Marked as finished. You were at %1$s.</string>
     <string name="marked_unfinished">Marked as not finished</string>
+    <string name="end_of_book">That was the last page.</string>
     <string name="text_failed">The text could not be loaded. Check the connection and try again.</string>
     <string name="text_missing">Your Lorecue server has no text for this book yet.</string>
     <string name="text_needs_server">To read along you need a Lorecue server.</string>
@@ -139,6 +141,7 @@
     <string name="download_continue">Continue the download</string>
     <string name="download_progress">%1$d%%</string>
     <string name="download_no_space">There is not enough free space on this phone.</string>
+    <string name="download_sign_in">Sign in again to download this book.</string>
     <string name="download_cancel_title">Stop the download?</string>
     <string name="download_remove_title">Remove the download?</string>
     <string name="download_remove_text">The files are deleted from this phone. The book stays on your server and your position is kept.</string>
@@ -169,7 +172,8 @@
     <string name="note_from_text">Started from the text</string>
     <string name="note_from_history">Started from the history</string>
     <string name="note_from_server">Taken from the server</string>
-    <string name="note_server_not_used">Position of the server, not used</string>
+    <string name="note_phone_position">Position on this phone</string>
+    <string name="note_server_position">Position on the server</string>
     <string name="note_undo">Undone</string>
     <string name="note_marked_finished">Marked as finished</string>
     <string name="note_restarted">Started again</string>
@@ -331,6 +335,7 @@
     <string name="ask_hint">Your question</string>
     <string name="send">Send</string>
     <string name="ask_limit">Answers only use the book up to where you are now.</string>
+    <string name="ask_hidden">Questions and answers from further on in the book are hidden until you get there again.</string>
     <string name="ask_example_1">What happened in the last chapter?</string>
     <string name="ask_example_2">Who has appeared so far?</string>
     <string name="ask_example_3">What do we know about the place we are in?</string>
@@ -354,11 +359,13 @@
     <string name="sync_waiting">Server not reachable</string>
     <string name="sync_waiting_open">Saved on this phone, server not reachable</string>
     <string name="sync_login">Signed out, positions stay on this phone</string>
+    <string name="sync_question">One book is waiting for your answer about its position</string>
     <string name="sync_partial">Some positions could not be synced</string>
     <string name="notice_signed_out">You are signed out. Your positions stay on this phone until you sign in again.</string>
     <string name="notice_adopted">Continued at %1$s from another device. You were at %2$s here.</string>
-    <string name="notice_conflict">This phone is at %1$s, the server is at %2$s. The position of this phone was kept.</string>
+    <string name="notice_conflict">This phone is at %1$s, the server is at %2$s. Both moved on since they last matched. Where do you want to go on?</string>
     <string name="notice_deferred">You are at %1$s on another device.</string>
+    <string name="notice_keep_phone">Keep this phone</string>
     <string name="notice_take_server">Use the server</string>
     <string name="notice_jump_there">Go there</string>
 

@@ -219,7 +219,7 @@ class AbsApi(
 
     fun item(itemId: String): Book = AbsJson.item(get("/api/items/$itemId?expanded=1"))
 
-    fun fileUrl(itemId: String, ino: String) = url("/api/items/$itemId/file/$ino")
+    fun fileUrl(itemId: String, ino: String, server: String = baseUrl()) = server.trimEnd('/') + "/api/items/$itemId/file/$ino"
 
     fun coverUrl(itemId: String) = url("/api/items/$itemId/cover?width=600&format=jpeg")
 

@@ -203,7 +203,7 @@ class BackupTest {
     @Test
     fun readsForeignAndBrokenBackups() {
         val b = BackupJson.parse(JSONObject(
-            """{"format":7,"new":{"x":1},"books":{"e-1":{"position":{"sentence":4,"at":2,"colour":"red"},"bookmarks":[{"sentence":3},"broken",{"at":1}],"questions":[{"question":"no answer"},{"question":"Q","answer":"A"}]},
+            """{"format":7,"new":{"x":1},"books":{"e-1":{"position":{"sentence":4,"at":2,"colour":"red"},"bookmarks":[{"sentence":3},"broken",{"at":1}],"questions":[{"question":"no answer"},{"question":"Q","answer":"A","until":4}]},
                 "e-2":"broken","../up":{"position":{"sentence":1}},"e-3":{}}}""",
         ))
         assertEquals(setOf("e-1"), b.books.keys)

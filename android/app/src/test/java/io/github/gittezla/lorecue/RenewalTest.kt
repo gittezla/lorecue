@@ -88,7 +88,7 @@ class RenewalTest {
         assertEquals("Sample v1", store.open("k")?.title)
         version = "v2"
         assertTrue(chat.ask("k", "Who is Poole?", 1))
-        assertEquals(ChatFailure("Who is Poole?", ChatFailure.Kind.REOPEN), chat.failure("k"))
+        assertEquals(ChatFailure("Who is Poole?", 1, ChatFailure.Kind.REOPEN), chat.failure("k"))
         assertNull(chat.pending("k"))
         assertEquals(listOf("Earlier?"), chat.turns("k").map { it.question })
         assertEquals("v1", store.version("k"))
@@ -132,7 +132,7 @@ class RenewalTest {
         for ((code, reason) in listOf(503 to "no_ai_key", 429 to "budget_reached", 502 to "provider_error")) {
             error = json("""{"error":"$reason","message":"A sentence about $reason."}""", code)
             chat.ask("k", "Who?", 1)
-            assertEquals(ChatFailure("Who?", ChatFailure.Kind.SERVER, "A sentence about $reason."), chat.failure("k"))
+            assertEquals(ChatFailure("Who?", 1, ChatFailure.Kind.SERVER, "A sentence about $reason."), chat.failure("k"))
         }
         assertEquals(1, asked.count { it == "/v1/books" })
         assertNull("no backup yet is no failure", api.backup())

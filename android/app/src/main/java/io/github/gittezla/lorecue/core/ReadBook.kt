@@ -103,11 +103,15 @@ class ReadBook(
 
     /**
      * How far the book is known at the listening position [time]: the first sentence that is not known yet. That is
-     * the sentence being spoken, and in the last seconds of the audio the end of the book, because its last
-     * sentences are often not spoken.
+     * the sentence being spoken, and the number of sentences once the audio is over. [finished] is the mark of a book
+     * that was finished by hand. The server sets the same mark on its own shortly before the end, so there it says
+     * nothing.
      */
-    fun readUntil(time: Double): Int =
-        if (duration > 0 && time >= duration - ProgressState.END_S) sentences.size else sentenceAt(time).coerceAtLeast(0)
+    fun readUntil(time: Double, finished: Boolean = false): Int {
+        val over = duration > 0 && time >= duration - ProgressState.HEARD_S
+        val byHand = finished && time < duration - ProgressState.END_S
+        return if (over || byHand) sentences.size else sentenceAt(time).coerceAtLeast(0)
+    }
 
     /** Like [sentenceAt], but the first spoken sentence before it starts. -1 only without times. */
     fun nearestSentence(time: Double): Int =
@@ -195,17 +199,15 @@ object ReadState {
     }
 
     /**
-     * How far the book is known from reading: the first sentence that is not read yet. The reader stores the last
-     * sentence of the book once the last page is open, which counts as the end.
+     * How far the book is known from reading: the first sentence that is not read yet. Once the last page is left, the
+     * reader stores the number of sentences, one more than the last sentence has.
      */
-    fun readUntil(text: ReadBook, mark: ReadMark?, jump: ReadJump = ReadJump.NONE): Int {
-        val at = mark?.sentence ?: 0
-        return jump.known(if (at >= text.sentences.size - 1 && at > 0) text.sentences.size else at.coerceAtLeast(0))
-    }
+    fun readUntil(text: ReadBook, mark: ReadMark?, jump: ReadJump = ReadJump.NONE): Int =
+        jump.known((mark?.sentence ?: 0).coerceIn(0, text.sentences.size))
 
     /** How far the book is known when it is neither open nor playing: whichever was used last counts, reading or listening. */
     fun known(text: ReadBook, mark: ReadMark?, jump: ReadJump, progress: LocalProgress?): Int {
-        val heard = if (text.timed && progress != null) text.readUntil(progress.time) else null
+        val heard = if (text.timed && progress != null) text.readUntil(progress.time, progress.finished) else null
         return if (heard == null || (mark != null && mark.at > progress!!.updatedAt)) readUntil(text, mark, jump) else heard
     }
 }

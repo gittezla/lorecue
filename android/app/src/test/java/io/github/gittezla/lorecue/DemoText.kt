@@ -39,30 +39,12 @@ object DemoText {
             "On this night however, as soon as the cloth was taken away, he took up a candle and went into his business room.",
         ),
     )
-    private val letter = listOf(
+    private val dinner = listOf(
         listOf(
-            "It was late in the afternoon, when Mr. Utterson found his way to Dr. Jekyll\u2019s door, where he was at once admitted by Poole, and carried down by the kitchen offices and across a yard which had once been a garden, to the building which was indifferently known as the laboratory or dissecting rooms.",
-            "The doctor had bought the house from the heirs of a celebrated surgeon; and his own tastes being rather chemical than anatomical, had changed the destination of the block at the bottom of the garden.",
-            "It was the first time that the lawyer had been received in that part of his friend\u2019s quarters; and he eyed the dingy, windowless structure with curiosity, and gazed round with a distasteful sense of strangeness as he crossed the theatre, once crowded with eager students and now lying gaunt and silent.",
-        ),
-        listOf(
-            "The fire burned in the grate; a lamp was set lighted on the chimney shelf, for even in the houses the fog began to lie thickly; and there, close up to the warmth, sat Dr. Jekyll, looking deathly sick.",
-            "He did not rise to meet his visitor, but held out a cold hand and bade him welcome in a changed voice.",
-        ),
-        listOf("\u201cAnd now,\u201d said Mr. Utterson, as soon as Poole had left them, \u201cyou have heard the news?\u201d"),
-        listOf("The doctor shuddered.", "\u201cThey were crying it in the square,\u201d he said.", "\u201cI heard them in my dining-room.\u201d"),
-        listOf(
-            "\u201cOne word,\u201d said the lawyer.", "\u201cCarew was my client, but so are you, and I want to know what I am doing.",
-            "You have not been mad enough to hide this fellow?\u201d",
-        ),
-        listOf(
-            "\u201cUtterson, I swear to God,\u201d cried the doctor, \u201cI swear to God I will never set eyes on him again.",
-            "I bind my honour to you that I am done with him in this world.", "It is all at an end.",
-            "And indeed he does not want my help; you do not know him as I do; he is safe, he is quite safe; mark my words, he will never more be heard of.\u201d",
-        ),
-        listOf(
-            "The lawyer listened gloomily; he did not like his friend\u2019s feverish manner.",
-            "\u201cYou seem pretty sure of him,\u201d said he; \u201cand for your sake, I hope you may be right.", "If it came to a trial, your name might appear.\u201d",
+            "A fortnight later, by excellent good fortune, the doctor gave one of his pleasant dinners to some five or six old cronies, all intelligent, reputable men and all judges of good wine; and Mr. Utterson so contrived that he remained behind after the others had departed.",
+            "This was no new arrangement, but a thing that had befallen many scores of times.",
+            "Where Utterson was liked, he was liked well.",
+            "Hosts loved to detain the dry lawyer, when the light-hearted and loose-tongued had already their foot on the threshold; they liked to sit a while in his unobtrusive company, practising for solitude, sobering their minds in the man\u2019s rich silence after the expense and strain of gaiety.",
         ),
     )
 
@@ -85,7 +67,7 @@ object DemoText {
             count++
             val source = when (i) {
                 1 -> search + door
-                4 -> letter + search
+                2 -> dinner + door
                 else -> door + search
             }
             var words = 0
@@ -158,7 +140,10 @@ object DemoFrankenstein {
     }
 }
 
-/** What somebody knows after each chapter. Written for the demo. */
+/**
+ * What somebody knows after each chapter. Written for the demo. The pictures in the README show the first two chapters,
+ * so those say who is who and nothing about the plot.
+ */
 object DemoKnowledge {
     private fun person(name: String, role: String, events: String, portrait: String = "", aliases: List<String> = emptyList(), appears: Boolean = true) =
         JSONObject().put("name", name).put("aliases", JSONArray(aliases)).put("role", role).put("appears", appears).put("events", events).put("portrait", portrait)
@@ -175,35 +160,32 @@ object DemoKnowledge {
     private val chapters = listOf(
         chapter(
             0,
-            "On a Sunday walk the lawyer Mr. Utterson and his cousin Richard Enfield pass a neglected door in a side street. Enfield remembers it. One night he saw a small man walk straight over a young girl and leave her screaming on the ground. The bystanders forced the man to pay a hundred pounds to her family. He let himself in through this door and came back with gold and a cheque signed by a well-known, respected man.\n\nEnfield suspects blackmail. The man called himself Hyde. Utterson already knows whose name was on the cheque, and the two agree never to speak of it again.",
+            "The lawyer Mr. Utterson takes a walk with his cousin Richard Enfield every Sunday. Their friends cannot imagine what the two have in common, but neither of them would miss it for anything.\n\nThis time they come to a quiet side street with well-kept shops. Between them stands a neglected house with a blistered door. Enfield knows a story about that door and tells it on the way.",
             listOf(
-                person("Mr. Utterson", "Lawyer in London", "Hears Enfield\u2019s story and asks about the key and the name of the man. He admits that he knows who signed the cheque.", "A reserved and strict lawyer whom people trust when they are in trouble. The story of the door worries him more than he shows.", listOf("Gabriel John Utterson", "the lawyer")),
-                person("Richard Enfield", "Cousin of Mr. Utterson", "Tells how he caught Hyde after the attack on the girl and made him pay.", "A well-known man about town who walks with Utterson every Sunday. He prefers not to ask questions.", listOf("Mr. Enfield")),
-                person("Edward Hyde", "Stranger with a key to the door", "Tramples a girl in the street and pays her family to avoid a scandal.", "A small man who fills everyone with disgust, although nobody can say what is wrong with him.", listOf("Mr. Hyde", "Hyde")),
+                person("Mr. Utterson", "Lawyer in London", "Goes for his Sunday walk with Enfield and listens to a story about a door.", "A reserved man who says little and is strict with himself. His friends like him for his patience.", listOf("Gabriel John Utterson", "the lawyer")),
+                person("Richard Enfield", "Cousin of Mr. Utterson", "Shows Utterson the door and tells what he knows about it.", "A well-known man about town who walks with Utterson every Sunday.", listOf("Mr. Enfield")),
+                person("Edward Hyde", "Somebody Enfield has met", "Comes up in Enfield\u2019s story.", "Enfield met him once and cannot say what he looks like.", listOf("Mr. Hyde", "Hyde")),
             ),
-            listOf(term("The door", "place", "A blistered door without bell or knocker in a busy side street. Hyde has the key.", listOf("Black Mail House"))),
+            listOf(term("The door", "place", "A blistered door without bell or knocker, in a side street with tidy shops.")),
             listOf(relation("Mr. Utterson", "cousin of", "Richard Enfield", "They take a walk together every Sunday.")),
         ),
         chapter(
             1,
-            "At home Utterson takes the will of his friend Dr. Jekyll out of the safe. It leaves everything to Edward Hyde, even if Jekyll should only disappear for more than three months. Dr. Lanyon, an old friend of both men, has never heard of Hyde and broke with Jekyll years ago over his unscientific ideas.\n\nUtterson keeps watch at the door until he meets Hyde and sees his face. Around the corner he learns from the butler Poole that Hyde has his own key to the laboratory and that the servants have orders to obey him.",
+            "In the evening Utterson sits at home and cannot stop thinking about the walk. He goes to see his old friend Dr. Lanyon at Cavendish Square, and over a glass of wine they talk about the years when they were students.\n\nLater he calls on Dr. Jekyll, who lives around the corner from the side street. The doctor is not at home. The butler Poole lets Utterson in and offers him a seat by the fire in the hall.",
             listOf(
-                person("Mr. Utterson", "Lawyer and friend of Dr. Jekyll", "Reads the will again, questions Lanyon and waits at the door until Hyde comes. He fears that Hyde is blackmailing Jekyll.", "He keeps Jekyll\u2019s will and is alarmed by it. He believes his friend is paying for an old mistake.", listOf("Gabriel John Utterson", "the lawyer")),
-                person("Dr. Henry Jekyll", "Doctor and client of Mr. Utterson", "Is not at home when Utterson calls. His will leaves everything to Hyde.", "A respected and wealthy doctor. Nobody can explain why he trusts a man like Hyde.", listOf("Dr. Jekyll", "Jekyll", "Harry Jekyll")),
-                person("Edward Hyde", "Heir in Dr. Jekyll\u2019s will", "Is stopped by Utterson, shows him his face and gives him an address in Soho.", "Small and pale, with a feeling of deformity about him that nobody can point to. He comes and goes in Jekyll\u2019s laboratory with his own key.", listOf("Mr. Hyde", "Hyde")),
-                person("Dr. Hastie Lanyon", "Doctor at Cavendish Square", "Tells Utterson that he has hardly seen Jekyll for ten years.", "A hearty, red-faced doctor who has been at odds with Jekyll for more than ten years about science.", listOf("Dr. Lanyon", "Lanyon")),
-                person("Poole", "Butler of Dr. Jekyll", "Lets Utterson in and explains that the servants obey Hyde.", "Jekyll\u2019s loyal old butler."),
+                person("Mr. Utterson", "Lawyer and friend of Dr. Jekyll", "Visits Dr. Lanyon and then calls at Dr. Jekyll\u2019s house.", "A reserved man who says little and is strict with himself. He has known Lanyon and Jekyll since they were young.", listOf("Gabriel John Utterson", "the lawyer")),
+                person("Dr. Henry Jekyll", "Doctor and friend of Mr. Utterson", "Is not at home when Utterson calls.", "A respected doctor with a large, comfortable house. Utterson looks after his papers.", listOf("Dr. Jekyll", "Jekyll", "Harry Jekyll")),
+                person("Dr. Hastie Lanyon", "Doctor at Cavendish Square", "Welcomes Utterson in his dining room and talks with him about old times.", "A hearty, red-faced doctor with white hair and a loud voice.", listOf("Dr. Lanyon", "Lanyon")),
+                person("Poole", "Butler of Dr. Jekyll", "Opens the door to Utterson.", "An elderly servant who is always well dressed."),
             ),
             listOf(
-                term("The will", "object", "Jekyll\u2019s will, written in his own hand. Everything goes to Edward Hyde if Jekyll dies or is missing for more than three months."),
-                term("The laboratory", "place", "The old dissecting rooms behind Jekyll\u2019s house. The door in the side street is its back entrance.", listOf("the dissecting rooms")),
-                term("Soho", "place", "The part of London where Hyde has his rooms."),
+                term("Cavendish Square", "place", "The part of London where many doctors live, Lanyon among them."),
+                term("Dr. Jekyll\u2019s house", "place", "A handsome old house on a square. Its hall has an open fire, and Utterson calls it the pleasantest room in London."),
             ),
             listOf(
-                relation("Dr. Henry Jekyll", "client of", "Mr. Utterson", "Utterson keeps his will, but refused to help write it."),
-                relation("Dr. Henry Jekyll", "has as his heir", "Edward Hyde", "The will leaves him everything."),
-                relation("Dr. Hastie Lanyon", "former friend of", "Dr. Henry Jekyll", "They fell out more than ten years ago over Jekyll\u2019s research."),
-                relation("Poole", "butler of", "Dr. Henry Jekyll", "He has served in the house for a long time."),
+                relation("Dr. Henry Jekyll", "client of", "Mr. Utterson", "Utterson is his lawyer and his friend."),
+                relation("Dr. Hastie Lanyon", "old friend of", "Mr. Utterson", "They were at school and college together."),
+                relation("Poole", "butler of", "Dr. Henry Jekyll", "He runs the house."),
             ),
         ),
         chapter(
@@ -235,7 +217,7 @@ object DemoKnowledge {
                 relation("Sir Danvers Carew", "known to", "Mr. Utterson", "He carried a letter addressed to him when he died."),
             ),
         ),
-        // Chapters behind the position in the demo. Nothing of them may be on any picture
+        // Nothing of these may be on any screen in [SpoilerTest]
         chapter(4, "LATER Utterson finds that a letter from Hyde is written in Jekyll\u2019s hand.", listOf(person("Mr. Guest", "LATER head clerk", "LATER compares the handwriting"))),
         chapter(5, "LATER Lanyon dies.", listOf(person("Dr. Hastie Lanyon", "LATER", "LATER dies of shock", "LATER dead"))),
         chapter(6, "LATER Jekyll at the window.", emptyList()),

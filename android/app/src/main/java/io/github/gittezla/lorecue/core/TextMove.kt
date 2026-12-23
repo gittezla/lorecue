@@ -59,7 +59,7 @@ object TextMove {
     }
 
     /** [mark] in [book], with wording and audio time from there. */
-    fun moved(book: ReadBook, mark: ReadMark): ReadMark {
+    private fun moved(book: ReadBook, mark: ReadMark): ReadMark {
         val to = find(book, mark)
         return mark.copy(sentence = to, words = words(book, to), time = if (mark.time >= 0 || book.timed) book.timeFor(to) ?: -1.0 else mark.time)
     }
@@ -71,11 +71,18 @@ object TextMove {
     fun moved(old: ReadBook?, new: ReadBook, data: BackupBook): BackupBook {
         val known = if (old != null) worded(old, data) else data
         return BackupBook(
-            position = known.position?.let { moved(new, it) },
+            position = known.position?.let {
+                // Behind the last sentence means that the book was read to the end
+                if (it.sentence == (old ?: new).sentences.size) it.copy(sentence = new.sentences.size) else moved(new, it)
+            },
             // Bookmarks carry no audio time; here it only helps to find them again
             marks = known.marks.map { m -> moved(new, m.copy(time = old?.timeFor(m.sentence) ?: -1.0)).copy(time = m.time) }.distinctBy { it.sentence }.sortedBy { it.sentence },
             turns = data.turns.map { t ->
-                if (old == null) t else t.copy(sentence = find(new, ReadMark(t.sentence, 0, old.timeFor(t.sentence) ?: -1.0, words(old, t.sentence))))
+                when {
+                    old == null -> t
+                    t.until >= old.sentences.size -> t.copy(until = new.sentences.size)
+                    else -> t.copy(until = find(new, ReadMark(t.until, 0, old.timeFor(t.until) ?: -1.0, words(old, t.until))))
+                }
             },
         )
     }

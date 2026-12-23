@@ -23,7 +23,8 @@ class Phone(val clock: TestClock = TestClock(), val serverClock: TestClock = clo
     var playing: String? = null
     private var ids = 0
     val recorder = Recorder(store, { clock.now }, { clock.now }, { "s${++ids}" }) { Days.of(it, ZoneOffset.UTC) }
-    val engine = SyncEngine(store, abs, { clock.now }, { it == playing })
+    var engine = SyncEngine(store, abs, { clock.now }, { it == playing })
+        private set
     val log = ArrayList<SyncEvent>()
 
     fun book(id: String, duration: Double = 36_000.0) {
@@ -59,6 +60,19 @@ class Phone(val clock: TestClock = TestClock(), val serverClock: TestClock = clo
     }
 
     fun sync(): List<SyncEvent> = engine.syncAll().events.also { log += it }
+
+    /** The app was closed and opened again. Only the storage is still there. */
+    fun restart() {
+        engine = SyncEngine(store, abs, { clock.now }, { it == playing })
+    }
+
+    /** The two answers to a question, as the notice gives them. */
+    fun keepPhone(id: String) = engine.settle(id, store.conflict(id)!!.server)
+    fun takeServer(id: String) {
+        val server = store.conflict(id)!!.server
+        recorder.onSeek(id, time(id), server.time, 36_000.0, Note.FROM_SERVER)
+        engine.settle(id, server)
+    }
 }
 
 class SyncEngineTest {
@@ -103,7 +117,7 @@ class SyncEngineTest {
         p.abs.offline = false
         val events = p.sync()
         assertEquals(8227.7 + 1534.0, p.abs.progress[book]!!.time, 0.01)
-        assertTrue(events.none { it is SyncEvent.Adopted || it is SyncEvent.ConflictKept })
+        assertTrue(events.none { it is SyncEvent.Adopted || it is SyncEvent.Conflict })
     }
 
     @Test
@@ -147,30 +161,194 @@ class SyncEngineTest {
         assertEquals(600.0, p.time(book), 0.01)
     }
 
+    /** Heard offline up to 900 while another device moved on to 5000. */
+    private fun twoPositions() = Phone().also { p ->
+        p.book(book)
+        p.listen(book, 600.0)
+        p.sync()
+        p.abs.offline = true
+        p.listen(book, 300.0)
+        p.wait(900.0)
+        p.abs.otherWriter(book, 5000.0)
+        p.abs.offline = false
+    }
+
+    private fun assertUntouched(p: Phone, server: Double) {
+        assertEquals(server, p.abs.progress[book]!!.time, 0.01)
+        assertTrue(p.store.progress(book)!!.dirty)
+    }
+
     @Test
-    fun bothSidesNewThePhoneWinsAndTheServerPositionIsInTheHistory() {
+    fun ifBothSidesMovedOnNothingIsWrittenAndTheUserIsAsked() {
+        val p = twoPositions()
+        val writes = p.abs.writes.size
+        val sent = p.abs.sessions.values.single().listened
+
+        val question = p.sync().single() as SyncEvent.Conflict
+        assertEquals(900.0, question.localTime, 0.01)
+        assertEquals(5000.0, question.server.time, 0.01)
+        assertEquals(900.0, p.time(book), 0.01)
+        assertUntouched(p, 5000.0)
+        assertEquals("sessions would move the position too", sent, p.abs.sessions.values.single().listened, 0.01)
+        assertEquals(writes, p.abs.writes.size)
+        assertEquals(listOf(Note.PHONE_POSITION to 900.0, Note.SERVER_POSITION to 5000.0), p.store.history.takeLast(2).map { it.note to it.time })
+
+        // Listening goes on without an answer. It is neither asked again nor written
+        p.listen(book, 120.0)
+        assertTrue(p.sync().isEmpty())
+        assertTrue(p.engine.syncItem(book).isEmpty())
+        assertUntouched(p, 5000.0)
+        assertEquals(1020.0, p.time(book), 0.01)
+        assertEquals(writes, p.abs.writes.size)
+        assertEquals(1, p.store.history.count { it.note == Note.SERVER_POSITION })
+    }
+
+    @Test
+    fun keepingThePhoneSendsItsPositionAndTheSessionsThatWaited() {
+        val p = twoPositions()
+        p.sync()
+        p.listen(book, 60.0)
+        p.keepPhone(book)
+        assertTrue(p.store.progress(book)!!.dirty)
+        assertTrue(p.sync().single() is SyncEvent.Pushed)
+        assertEquals(960.0, p.abs.progress[book]!!.time, 0.01)
+        assertEquals(960.0, p.time(book), 0.01)
+        assertEquals(960.0, p.abs.sessions.values.sumOf { it.listened }, 1.0)
+        assertNull(p.store.conflict(book))
+        assertTrue(p.sync().isEmpty())
+    }
+
+    @Test
+    fun takingTheServerMovesThePhoneThere() {
+        val p = twoPositions()
+        p.sync()
+        p.takeServer(book)
+        p.sync()
+        assertEquals(5000.0, p.time(book), 0.01)
+        assertEquals(5000.0, p.abs.progress[book]!!.time, 0.01)
+        assertFalse(p.store.progress(book)!!.dirty)
+        assertTrue(p.sync().isEmpty())
+    }
+
+    /** Playback goes on right after the answer, before the next sync. */
+    @Test
+    fun listeningOnAfterTheAnswerIsNoNewQuestion() {
+        val p = twoPositions()
+        p.sync()
+        p.takeServer(book)
+        p.listen(book, 200.0)
+        assertTrue(p.sync().single() is SyncEvent.Pushed)
+        assertEquals(5200.0, p.abs.progress[book]!!.time, 0.01)
+    }
+
+    @Test
+    fun ifTheServerMovesOnAgainTheUserIsAskedAgain() {
+        val p = twoPositions()
+        p.sync()
+        // Before the answer
+        p.abs.otherWriter(book, 5600.0)
+        assertEquals(5600.0, (p.sync().single() as SyncEvent.Conflict).server.time, 0.01)
+        assertEquals(5600.0, p.store.conflict(book)!!.server.time, 0.01)
+        // Between the answer and the next sync
+        p.keepPhone(book)
+        p.abs.otherWriter(book, 6200.0)
+        assertEquals(6200.0, (p.sync().single() as SyncEvent.Conflict).server.time, 0.01)
+        assertUntouched(p, 6200.0)
+        p.keepPhone(book)
+        p.sync()
+        assertEquals(900.0, p.abs.progress[book]!!.time, 0.01)
+    }
+
+    @Test
+    fun theQuestionSurvivesARestart() {
+        val p = twoPositions()
+        p.sync()
+        p.restart()
+        assertEquals(5000.0, p.store.conflicts().single().server.time, 0.01)
+        assertTrue("asked once, the open question is on the phone", p.sync().isEmpty())
+        assertUntouched(p, 5000.0)
+        p.keepPhone(book)
+        p.restart()
+        p.sync()
+        assertEquals(900.0, p.abs.progress[book]!!.time, 0.01)
+    }
+
+    /** A new phone, and somebody listens before it ever saw the server. */
+    @Test
+    fun withoutASharedStateTheUserIsAskedAsWell() {
+        val p = Phone()
+        p.book(book)
+        p.abs.otherWriter(book, 9719.4)
+        p.abs.offline = true
+        p.listen(book, 30.0)
+        p.abs.offline = false
+        assertEquals(9719.4, (p.sync().single() as SyncEvent.Conflict).server.time, 0.01)
+        assertUntouched(p, 9719.4)
+        assertTrue(p.abs.sessions.isEmpty())
+        p.takeServer(book)
+        p.sync()
+        assertEquals(9719.4, p.time(book), 0.01)
+        assertEquals(9719.4, p.abs.progress[book]!!.time, 0.01)
+    }
+
+    /** Going back on purpose changes only one side, however far it is. */
+    @Test
+    fun goingBackOnPurposeIsWrittenWithoutAQuestion() {
+        val p = Phone()
+        p.book(book)
+        p.listen(book, 6000.0)
+        p.sync()
+        p.recorder.onSeek(book, 6000.0, 100.0, 36_000.0)
+        assertTrue(p.sync().single() is SyncEvent.Pushed)
+        assertEquals(100.0, p.abs.progress[book]!!.time, 0.01)
+        assertTrue(p.store.conflicts().isEmpty())
+    }
+
+    /** The server notes pages of the e-book in the same record. That does not move the audio. */
+    @Test
+    fun aServerThatOnlyTouchedItsRecordHasNotMovedOn() {
         val p = Phone()
         p.book(book)
         p.listen(book, 600.0)
         p.sync()
-
-        p.abs.offline = true
+        p.wait(100.0)
+        p.abs.otherWriter(book, 600.0)
         p.listen(book, 300.0)
-        // Another device writes a different position after that
-        p.wait(900.0)
-        p.abs.otherWriter(book, 5000.0)
-        p.abs.offline = false
-
-        val events = p.sync()
-        val conflict = events.filterIsInstance<SyncEvent.ConflictKept>().single()
-        assertEquals(5000.0, conflict.serverTime, 0.01)
-        assertEquals(900.0, p.time(book), 0.01)
+        assertTrue(p.sync().single() is SyncEvent.Pushed)
         assertEquals(900.0, p.abs.progress[book]!!.time, 0.01)
-        val note = p.store.history.last { it.note == Note.SERVER_NOT_USED }
-        assertEquals(5000.0, note.time, 0.01)
+    }
 
-        // Quiet after that, no second notice
-        assertTrue(p.sync().isEmpty())
+    /** The other device writes after the list was fetched and before this book has its turn. */
+    @Test
+    fun theStateFromTheListIsNotTrustedForWriting() {
+        val p = Phone()
+        p.book("a")
+        p.book(book)
+        p.listen("a", 60.0)
+        p.listen(book, 600.0)
+        p.sync()
+        p.listen("a", 60.0)
+        p.listen(book, 300.0)
+        val told = ArrayList<SyncEvent>()
+        p.engine.syncAll { events ->
+            if (events.any { it.itemId == "a" }) p.abs.otherWriter(book, 5000.0)
+            told += events
+        }
+        assertTrue(told.last() is SyncEvent.Conflict)
+        assertUntouched(p, 5000.0)
+    }
+
+    /** The other device writes while the sessions are on their way. */
+    @Test
+    fun aPositionThatArrivesBetweenSessionsAndPositionIsKept() {
+        val p = Phone()
+        p.book(book)
+        p.listen(book, 600.0)
+        p.sync()
+        p.listen(book, 300.0)
+        p.abs.afterSession = { p.abs.otherWriter(book, 5000.0) }
+        assertTrue(p.sync().single() is SyncEvent.Conflict)
+        assertUntouched(p, 5000.0)
     }
 
     /** A wrong clock on the phone changes nothing, the remembered state is what counts. */
@@ -200,7 +378,7 @@ class SyncEngineTest {
 
     @Test
     fun aConnectionLostDuringSyncIsMadeUpForWithoutAFalseConflict() {
-        for (dropAfter in 0..5) {
+        for (dropAfter in 0..7) {
             val p = Phone()
             p.book(book)
             p.listen(book, 600.0)
@@ -215,7 +393,7 @@ class SyncEngineTest {
             p.abs.dropAfterCalls = -1
             val events = p.sync() + p.sync()
             assertEquals("lost after $dropAfter calls", 900.0, p.abs.progress[book]!!.time, 0.01)
-            assertTrue("lost after $dropAfter calls: $events", events.none { it is SyncEvent.ConflictKept || it is SyncEvent.Adopted })
+            assertTrue("lost after $dropAfter calls: $events", events.none { it is SyncEvent.Conflict || it is SyncEvent.Adopted })
             assertFalse(p.store.progress(book)!!.dirty)
             assertEquals(900.0, p.time(book), 0.01)
         }
@@ -229,7 +407,7 @@ class SyncEngineTest {
         p.sync()
         // The next position reaches the server, only reading it back fails
         p.listen(book, 500.0)
-        for (calls in 1..4) {
+        for (calls in 1..6) {
             val before = p.abs.writes.count { it.startsWith("patch") }
             p.abs.dropAfterCalls = calls
             runCatching { p.sync() }
@@ -240,41 +418,36 @@ class SyncEngineTest {
         }
         assertTrue("a write without confirmation happened", p.store.progress(book)!!.dirty)
         p.log.clear()
+        p.restart()
         p.listen(book, 300.0)
         p.sync()
-        assertTrue("our own older position is no conflict ${p.log}", p.log.none { it is SyncEvent.ConflictKept })
-        assertTrue(p.store.history.none { it.note == Note.SERVER_NOT_USED })
+        assertTrue("our own older position is no conflict ${p.log}", p.log.none { it is SyncEvent.Conflict })
+        assertTrue(p.store.history.none { it.note == Note.SERVER_POSITION })
         assertEquals(p.time(book), p.abs.progress[book]!!.time, 0.01)
 
         // A foreign position is still a conflict after that
         p.abs.otherWriter(book, 9000.0)
         p.listen(book, 60.0)
         p.sync()
-        assertEquals(1, p.log.count { it is SyncEvent.ConflictKept })
+        assertEquals(1, p.log.count { it is SyncEvent.Conflict })
     }
 
-    /** If the connection breaks while writing, the foreign position still goes into the history, and only once. */
+    /** Wherever the connection breaks, the foreign position stays on the server and is asked about once. */
     @Test
     fun aConflictIsNotLostWithTheConnection() {
         for (dropAfter in 1..6) {
-            val p = Phone()
-            p.book(book)
-            p.listen(book, 600.0)
-            p.sync()
-            p.abs.offline = true
-            p.listen(book, 300.0)
-            p.abs.otherWriter(book, 5000.0)
-            p.abs.offline = false
-
+            val p = twoPositions()
             p.abs.dropAfterCalls = dropAfter
             runCatching { p.sync() }
             p.abs.offline = false
             p.abs.dropAfterCalls = -1
             p.sync()
             p.sync()
-            assertEquals("lost after $dropAfter", listOf(5000.0), p.store.history.filter { it.note == Note.SERVER_NOT_USED }.map { it.time })
+            assertEquals("lost after $dropAfter", listOf(5000.0), p.store.history.filter { it.note == Note.SERVER_POSITION }.map { it.time })
+            assertUntouched(p, 5000.0)
+            p.keepPhone(book)
+            p.sync()
             assertEquals("lost after $dropAfter", 900.0, p.abs.progress[book]!!.time, 0.01)
-            if (p.log.isNotEmpty()) assertEquals("lost after $dropAfter", 1, p.log.count { it is SyncEvent.ConflictKept })
         }
     }
 
@@ -364,7 +537,10 @@ class SyncEngineTest {
         assertTrue(p.store.progress(book)!!.dirty)
         assertEquals(600.0, p.time(book), 0.01)
 
+        // Whoever put that other position there, it is not replaced without asking
         p.abs.corruptWrites = false
+        assertTrue(p.sync().single() is SyncEvent.Conflict)
+        p.keepPhone(book)
         p.sync()
         assertEquals(600.0, p.abs.progress[book]!!.time, 0.01)
         assertFalse(p.store.progress(book)!!.dirty)
@@ -441,7 +617,8 @@ class SyncEngineTest {
      * 1. The position on the phone only changes by listening and seeking or by taking over the server's, and that only
      *    while paused, without a pending change and with a notice.
      * 2. What was heard on the phone is never lost.
-     * 3. In the end, with a network, the server holds exactly the position of the phone.
+     * 3. A position somebody else wrote stays on the server until the phone took it over or the user decided.
+     * 4. In the end, with a network and an answer, the server holds exactly the position of the phone.
      */
     @Test
     fun randomRunsWithoutUnnoticedJumps() {
@@ -450,8 +627,9 @@ class SyncEngineTest {
             val p = Phone()
             p.book(book)
             var expected = 0.0
+            var foreign: Double? = null
             repeat(40) { step ->
-                when (rnd.nextInt(8)) {
+                when (rnd.nextInt(9)) {
                     0, 1 -> {
                         val seconds = 5.0 * (1 + rnd.nextInt(60))
                         p.listen(book, seconds)
@@ -462,7 +640,15 @@ class SyncEngineTest {
                         p.recorder.onSeek(book, p.time(book), to, 36_000.0)
                         expected = to
                     }
-                    3 -> p.abs.otherWriter(book, rnd.nextInt(20_000).toDouble())
+                    3 -> foreign = rnd.nextInt(20_000).toDouble().also { p.abs.otherWriter(book, it) }
+                    6 -> p.store.conflict(book)?.let {
+                        // The answer counts for what was shown. A newer position is still somebody else's
+                        if (it.server.time == foreign) foreign = null
+                        if (rnd.nextBoolean()) p.keepPhone(book) else {
+                            p.takeServer(book)
+                            expected = it.server.time
+                        }
+                    }
                     4 -> p.abs.offline = !p.abs.offline
                     5 -> p.abs.dropAfterCalls = rnd.nextInt(6)
                     else -> {
@@ -473,13 +659,21 @@ class SyncEngineTest {
                         if (adopted.isNotEmpty()) {
                             assertFalse("seed $seed step $step took over despite a pending change", dirtyBefore)
                             expected = adopted.last().to
+                            foreign = null
                         }
                     }
                 }
                 assertEquals("seed $seed step $step", expected, p.time(book), 0.01)
+                // Within a second of the phone or of the last shared state it is no other position
+                foreign?.let {
+                    val known = listOf(p.time(book), p.store.progress(book)?.baseTime ?: 0.0)
+                    if (p.abs.progress[book]!!.time != it) assertTrue("seed $seed step $step lost $it", known.any { k -> Math.abs(k - it) <= 1.0 })
+                }
             }
             p.abs.offline = false
             p.abs.dropAfterCalls = -1
+            p.sync()
+            if (p.store.conflict(book) != null) p.keepPhone(book)
             p.sync()
             val last = p.sync()
             assertTrue("seed $seed $last", last.isEmpty())

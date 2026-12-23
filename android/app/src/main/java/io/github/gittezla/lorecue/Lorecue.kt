@@ -58,6 +58,9 @@ class Lorecue private constructor(val app: Context) {
     /** The data on the phone belongs to the account that is signed in. After another one signed in only once the old data is gone. */
     private val sameAccount get() = prefs.userId.isEmpty() || api.userId.isEmpty() || prefs.userId == api.userId
 
+    /** Whose data the app may fetch and store right now, null while nobody is signed in or the accounts are being switched. */
+    val owner: Owner? get() = if (api.loggedIn && sameAccount) Owner(prefs.serverUrl, api.userId) else null
+
     /** The book that is playing or about to play. Syncing does not touch its position. */
     @Volatile
     var playingItem: String? = null
@@ -192,6 +195,7 @@ class Lorecue private constructor(val app: Context) {
 
     /** Signs out: deletes the tokens and everything that belongs to the account. [secureReading] comes first. Blocks. */
     fun signOut() {
+        downloads.stopAll()
         api.logout()
         wipeAccount()
     }
@@ -232,6 +236,9 @@ class Lorecue private constructor(val app: Context) {
             }
     }
 }
+
+/** An account on a server. */
+data class Owner(val server: String, val user: String)
 
 /** Covers: fetched from the server once, then a file on the phone, also for the notification. */
 class Covers(private val lorecue: Lorecue) {

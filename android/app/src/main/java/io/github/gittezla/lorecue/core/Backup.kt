@@ -1,7 +1,10 @@
 package io.github.gittezla.lorecue.core
 
-/** An answered question. [sentence] is the position it was asked at, [chapter] the one the server named. */
-data class ChatTurn(val question: String, val answer: String, val sentence: Int, val chapter: String, val at: Long)
+/**
+ * An answered question. [until] is how much of the book was known when it was asked, the number of sentences. The answer
+ * may contain all of that, so it is only shown where at least as much is known. [chapter] is the one the server named.
+ */
+data class ChatTurn(val question: String, val answer: String, val until: Int, val chapter: String, val at: Long)
 
 /** What the user created for a text: reading position, bookmarks and the questions asked. */
 data class BackupBook(val position: ReadMark? = null, val marks: List<ReadMark> = emptyList(), val turns: List<ChatTurn> = emptyList()) {

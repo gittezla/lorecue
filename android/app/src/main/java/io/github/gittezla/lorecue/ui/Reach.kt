@@ -24,9 +24,6 @@ internal class HeardReach(private val position: () -> Double) : Reach {
     override fun until(text: ReadBook): Int = if (text.timed) text.readUntil(position()) else 0
 }
 
-/** The position that goes along with a question: the last sentence somebody knows. */
-internal fun questionSentence(text: ReadBook, until: Int): Int = until.coerceIn(0, (text.sentences.size - 1).coerceAtLeast(0))
-
 /** Text and knowledge of a book together with the position. [lore] is null if there is no knowledge that fits the text. */
 internal class Knowledge(val key: String, val title: String, val text: ReadBook, val lore: Lore?, private val reach: Reach) {
     val until: Int get() = reach.until(text)

@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.gittezla.lorecue.core.ApiException
 import io.github.gittezla.lorecue.core.ChatTurn
 import io.github.gittezla.lorecue.core.ReadEntry
+import io.github.gittezla.lorecue.data.Asked
 import io.github.gittezla.lorecue.data.BookChat
 import io.github.gittezla.lorecue.data.ChatFailure
 import io.github.gittezla.lorecue.data.ReadStore
@@ -38,20 +39,20 @@ class BookChatTest {
         chat.listeners += { calls++ }
         assertFalse(chat.ask("k", "  ", 1))
         assertTrue(chat.ask("k", " Who is Poole? ", 40))
-        assertEquals("Who is Poole?", chat.pending("k"))
+        assertEquals(Asked("Who is Poole?", 40), chat.pending("k"))
         assertFalse("one question at a time", chat.ask("k", "And Lanyon?", 40))
         work()
         assertNull(chat.pending("k"))
         assertEquals(1, calls)
         assertEquals(ChatTurn("Who is Poole?", "The butler.", 40, "One", 7), chat.turns("k").single())
         assertEquals("Who is Poole?", sent[0].getString("question"))
-        assertEquals(40, sent[0].getInt("sentence"))
+        assertEquals(40, sent[0].getInt("until"))
         assertEquals(0, sent[0].getJSONArray("history").length())
 
         // The next question takes the conversation along, every answer with its position
         chat.ask("k", "Where does he work?", 45)
         work()
-        assertEquals(listOf(40), history(sent[1]).map { it.getInt("sentence") })
+        assertEquals(listOf(40), history(sent[1]).map { it.getInt("until") })
         repeat(8) { chat.ask("k", "Question $it", 50); work() }
         assertEquals("the last few are enough", 6, history(sent.last()).size)
         assertEquals("Question 6", history(sent.last()).last().getString("question"))
@@ -68,22 +69,30 @@ class BookChatTest {
         work()
         chat.ask("k", "And Lanyon?", 20)
         work()
-        assertEquals(20, sent[1].getInt("sentence"))
+        assertEquals(20, sent[1].getInt("until"))
         assertTrue(history(sent[1]).isEmpty())
         assertEquals(listOf("Who is Poole?"), history(sent[2]).map { it.getString("question") })
-        assertEquals(listOf(20), history(sent[2]).map { it.getInt("sentence") })
+        assertEquals(listOf(20), history(sent[2]).map { it.getInt("until") })
     }
 
     /** Whatever happens, a question never leaves without the position it was asked at. */
     @Test
     fun everyQuestionCarriesItsPosition() {
-        for (at in listOf(0, 1, 57, 99)) {
+        for (at in listOf(0, 1, 57, 100)) {
             chat.ask("k", "Question at $at", at)
             work()
-            assertTrue(sent.last().has("sentence"))
-            assertEquals(at, sent.last().getInt("sentence"))
-            assertTrue(history(sent.last()).all { it.getInt("sentence") <= at })
+            assertTrue(sent.last().has("until"))
+            assertEquals(at, sent.last().getInt("until"))
+            assertTrue(history(sent.last()).all { it.getInt("until") <= at })
         }
+    }
+
+    /** Without it nobody can tell what the answer may give away. */
+    @Test
+    fun anAnswerWithoutItsPositionIsDropped() {
+        val old = """[{"question":"Q1","answer":"A1","sentence":4},{"question":"Q2","answer":"A2"},{"question":"Q3","answer":"A3","until":-3},{"question":"Q4","answer":"A4","until":4}]"""
+        assertEquals(listOf("Q4"), BookChat.parse(old).map { it.question })
+        assertTrue(BookChat.parse("broken").isEmpty())
     }
 
     @Test
@@ -108,7 +117,7 @@ class BookChatTest {
             work()
             return chat.failure("k")
         }
-        assertEquals(ChatFailure("Who is Poole?", ChatFailure.Kind.SERVER, "No AI provider is set up."), failed(ApiException(503, "No AI provider is set up.", "no_ai_key")))
+        assertEquals(ChatFailure("Who is Poole?", 1, ChatFailure.Kind.SERVER, "No AI provider is set up."), failed(ApiException(503, "No AI provider is set up.", "no_ai_key")))
         assertEquals(ChatFailure.Kind.OFFLINE, failed(IOException("timeout"))?.kind)
         assertEquals(ChatFailure.Kind.SIGN_IN, failed(io.github.gittezla.lorecue.core.AuthException("expired"))?.kind)
         reply = { "<html>" }

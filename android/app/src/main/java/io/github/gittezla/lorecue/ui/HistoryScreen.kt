@@ -44,7 +44,8 @@ private val Note.label: Int
         Note.FROM_TEXT -> R.string.note_from_text
         Note.FROM_HISTORY -> R.string.note_from_history
         Note.FROM_SERVER -> R.string.note_from_server
-        Note.SERVER_NOT_USED -> R.string.note_server_not_used
+        Note.PHONE_POSITION -> R.string.note_phone_position
+        Note.SERVER_POSITION -> R.string.note_server_position
         Note.UNDO -> R.string.note_undo
         Note.MARKED_FINISHED -> R.string.note_marked_finished
         Note.RESTARTED -> R.string.note_restarted

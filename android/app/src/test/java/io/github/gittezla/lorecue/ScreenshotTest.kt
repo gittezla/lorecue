@@ -95,20 +95,20 @@ class ScreenshotTest {
         rig.open { LoreScreen(it, DemoText.KEY, DemoText.TITLE, reach, LoreScreen.TOPICS) }
         rig.save("places")
         val known = checkNotNull(Knowledge.load(rig.lorecue, DemoText.KEY, DemoText.TITLE, reach))
-        rig.open { PersonScreen(it, known, "Edward Hyde") }
+        rig.open { PersonScreen(it, known, "Mr. Utterson") }
         rig.save("character")
         assertTrue(rig.texts().none { "LATER" in it })
-        rig.open { ChapterLoreScreen(it, known, 3) }
+        rig.open { ChapterLoreScreen(it, known, 1) }
         rig.save("chapter-summary")
         rig.open { RecapScreen(it, DemoText.KEY, DemoText.TITLE, reach) }
         rig.save("where-was-i")
 
         rig.open { AskScreen(it, DemoText.KEY, DemoText.TITLE, reach) }
         rig.save("ask-empty")
-        val at = DemoText.starts[4] + 3
+        val at = DemoText.starts[2] + 2
         rig.lorecue.read.setChat(DemoText.KEY, BookChat.format(listOf(
-            ChatTurn("Why does Hyde have a key to Dr. Jekyll\u2019s laboratory?", "Jekyll gave it to him. The butler Poole says that Hyde comes and goes as he likes and that the servants have orders to obey him.\n\nThe reason has not been told yet. Utterson suspects that Hyde knows something from Jekyll\u2019s past and is blackmailing him.", at, "Incident of the Letter", 1),
-            ChatTurn("Where did the murder weapon come from?", "It is a cane that Utterson gave to Jekyll many years ago. One half was found next to Sir Danvers Carew, the other behind the door of Hyde\u2019s rooms in Soho.", at, "Incident of the Letter", 2),
+            ChatTurn("Who was Mr. Enfield again?", "Richard Enfield is a cousin of Mr. Utterson and a well-known man about town. The two go for a walk together every Sunday.\n\nTheir friends cannot imagine what they have in common.", at, DemoText.chapterTitles[2], 1),
+            ChatTurn("How do Utterson and Dr. Lanyon know each other?", "They were at school and college together. Utterson visits him at Cavendish Square, and over a glass of wine they talk about old times.", at, DemoText.chapterTitles[2], 2),
         )))
         rig.open { AskScreen(it, DemoText.KEY, DemoText.TITLE, reach) }
         rig.save("ask")
