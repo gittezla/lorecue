@@ -125,7 +125,7 @@ internal class AskScreen(host: Shell, private val key: String, private val title
         page.content.removeAllViews()
         page.content.apply {
             add(ctx.text(title, Type.LABEL, R.color.ink_muted))
-            add(ctx.text(s(R.string.ask_limit), Type.SMALL, R.color.ink_muted), top = 4)
+            add(ctx.text(s(if (lorecue.read.showsAll(key)) R.string.ask_all else R.string.ask_limit), Type.SMALL, R.color.ink_muted), top = 4)
             if (now == null) {
                 add(ctx.text(s(if (failed) R.string.text_failed else R.string.loading), Type.LABEL, R.color.ink_muted), top = 20)
                 return@apply
@@ -138,7 +138,7 @@ internal class AskScreen(host: Shell, private val key: String, private val title
             for (t in turns) {
                 question(t.question)
                 prose(t.answer, top = 8, selectable = true)
-                val where = t.chapter.ifBlank { known?.text?.chapterTitle((t.until - 1).coerceAtLeast(0)).orEmpty() }
+                val where = if (known?.text?.let { book -> t.until >= book.sentences.size } == true) "" else t.chapter.ifBlank { known?.text?.chapterTitle((t.until - 1).coerceAtLeast(0)).orEmpty() }
                 if (where.isNotEmpty()) add(ctx.text(s(R.string.asked_in, where), Type.SMALL, R.color.ink_muted), top = 8)
             }
             if (now.waiting) {

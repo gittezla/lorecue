@@ -335,7 +335,7 @@ function drawBook() {
     if (confirm("Remove the summaries, characters and places of " + b.title + "? Making them again costs money or plan usage.")) act(e.target, () => call("POST", "forget", { key: b.key }));
   } }));
   $("book-knowledge-buttons").replaceChildren(...more);
-  $("book-estimate").textContent = active ? jobLine(job) + ". You can close this page, the server goes on by itself." : job && job.message && missing ? job.message : "";
+  $("book-estimate").textContent = active ? jobLine(job) + ". The Lorecue server goes on by itself. You can close this page and the app, finished chapters are saved." : job && job.message && missing ? job.message : "";
   $("book-offer").hidden = active || !(missing || b.ready && b.leftOut);
   drawOffer(b, missing);
 

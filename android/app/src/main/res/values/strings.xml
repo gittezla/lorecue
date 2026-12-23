@@ -211,7 +211,7 @@
     <string name="gain_spoilers">No spoilers</string>
     <string name="gain_spoilers_text">You only see what you have read or heard yourself.</string>
     <string name="way_server">With your API key</string>
-    <string name="way_server_no_key">Your server reads the book by itself, chapter by chapter. For this it needs an API key of OpenAI, Anthropic or OpenRouter.</string>
+    <string name="way_server_no_key">Your Lorecue server reads the book by itself, even while the app is closed. For this it needs an API key of OpenAI, Anthropic or OpenRouter.</string>
     <string name="way_server_set_up">Choose a provider</string>
     <string name="way_agent">With Claude Code or Codex</string>
     <string name="way_agent_text">A coding agent on your computer reads the book with your own plan, so there are no API costs. It counts towards the limits of your plan.</string>
@@ -227,7 +227,10 @@
     <string name="summaries_cost_text">A rough guess for %1$s. It stops by itself at %2$s.</string>
     <string name="summaries_about">about %1$s</string>
     <string name="summaries_tokens">%1$s tokens</string>
-    <string name="summaries_paid">Paid from your account at %1$s. It takes a while, and you can close the app in the meantime.</string>
+    <string name="summaries_paid">Paid from your account at %1$s.</string>
+    <string name="summaries_on_server">Runs on your Lorecue server</string>
+    <string name="summaries_on_server_text">Once started, it needs neither the app nor this phone. You can close the app or restart the phone. Each finished chapter is saved on the server and appears here.</string>
+    <string name="summaries_go_on_without_you">Your Lorecue server does this by itself. You can close the app or restart the phone, nothing gets lost.</string>
     <string name="summaries_start">Create now</string>
     <string name="ai_title">AI provider</string>
     <string name="ai_settings_text">Model and API key for summaries and questions</string>
@@ -259,7 +262,7 @@
     <string name="ai_use_name">Use the name %1$s</string>
     <string name="ai_old_server">Your Lorecue server is too old for this. Update it first.</string>
     <string name="time_of">%1$s of %2$s</string>
-    <string name="summaries_started">Started. The first chapters appear in a few minutes.</string>
+    <string name="summaries_started">Started on your server. The first chapters appear in a few minutes.</string>
     <string name="summaries_setup">Open the setup page</string>
     <string name="summaries_stop_title">Stop making summaries?</string>
     <string name="summaries_stop_text">The chapters that are done stay, and you can continue later.</string>
@@ -437,6 +440,17 @@
 
     <!-- Book knowledge -->
     <string name="story">Story</string>
+    <string name="spoiler_note_all">You see the whole book, also what comes after your position. In the text, press and hold a name to look it up.</string>
+    <string name="show_all">Show all</string>
+    <string name="show_all_title">Show the whole book?</string>
+    <string name="show_all_hint">Also what comes after your position, with spoilers</string>
+    <string name="show_all_text">You then see the summaries, characters and places of all chapters, also those you have not read or heard yet. Questions are answered from the whole book too. That can spoil the story. It only applies to this book, and you can hide it again at any time.</string>
+    <string name="showing_all">Whole book, with spoilers</string>
+    <string name="hide_again">Hide again</string>
+    <string name="only_known">Hide what comes later</string>
+    <string name="only_known_text">Back to what you have read or heard yourself</string>
+    <string name="last_chapter">Last chapter</string>
+    <string name="ask_all">Answers use the whole book and can contain spoilers.</string>
     <string name="known_up_to">Up to the end of %1$s</string>
     <string name="nothing_known_yet">Nothing to show yet. The first entries appear once you have finished the first chapter.</string>
     <string name="nobody_known_yet">Nobody has appeared yet.</string>

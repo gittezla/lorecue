@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- You can choose to see the whole book in the summaries, characters and places, not only what you have read or heard. The app warns first, it applies to that book only, and you can hide it again
+- The app and the setup page say that the server makes the summaries by itself. You can close the app or restart the phone while it works, and every finished chapter is saved
+
 ## 0.6.0
 
 - An admin can choose the AI provider and the models in the settings of the app and enter a key there. Switching takes one tap, and saved keys stay

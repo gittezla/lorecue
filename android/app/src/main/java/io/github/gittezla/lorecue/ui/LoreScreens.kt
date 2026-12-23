@@ -8,6 +8,8 @@ import android.text.style.StyleSpan
 import android.view.View
 import android.widget.LinearLayout
 import androidx.core.view.isNotEmpty
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.tabs.TabLayout
 import io.github.gittezla.lorecue.R
 import io.github.gittezla.lorecue.core.Lore
@@ -16,8 +18,8 @@ import io.github.gittezla.lorecue.core.Recap
 import io.github.gittezla.lorecue.core.TermKind
 
 /*
- * The pages with book knowledge. They only get at it through [Lore] with the position from [Knowledge.until], so
- * none of them can show something from a chapter that is not finished yet.
+ * The pages with book knowledge. They only get at it through [Lore] with the limit from [Knowledge.until], so none of
+ * them can show something from a chapter that is not finished yet, unless the user chose to see the whole book.
  */
 
 /** A page that needs text and knowledge first. */
@@ -53,11 +55,13 @@ internal abstract class KnowledgeScreen(host: Shell, title: String, private val 
     /** Playback can finish a chapter while the page is open. */
     override fun onTick() {
         val k = known ?: return
-        if (k.until != shownUntil) render(k)
+        if (limit(k) != shownUntil) render(k)
     }
 
+    protected open fun limit(k: Knowledge): Int = k.until
+
     protected fun render(k: Knowledge) {
-        val until = k.until
+        val until = limit(k)
         // The position moves with every spoken sentence, but only a finished chapter changes what is shown
         if (shownUntil >= 0 && page.content.isNotEmpty() && live && k.lore?.read(until)?.size == k.lore?.read(shownUntil)?.size) {
             shownUntil = until
@@ -112,10 +116,11 @@ internal abstract class KnowledgeScreen(host: Shell, title: String, private val 
 }
 
 /** Story, characters, and places and terms up to the position, on three tabs. */
-internal class LoreScreen(host: Shell, key: String, title: String, reach: Reach, private var tab: Int = STORY) :
+internal class LoreScreen(host: Shell, private val key: String, title: String, reach: Reach, private var tab: Int = STORY) :
     KnowledgeScreen(host, title, { Knowledge.load(host.lorecue, key, title, reach) }) {
 
-    private lateinit var limit: android.widget.TextView
+    private lateinit var limitText: android.widget.TextView
+    private lateinit var showAll: MaterialButton
 
     override fun above(box: LinearLayout) {
         // Called while the base class is being set up, so everything it needs is created here
@@ -127,9 +132,13 @@ internal class LoreScreen(host: Shell, key: String, title: String, reach: Reach,
             tabGravity = TabLayout.GRAVITY_START
             for (label in listOf(R.string.story, R.string.characters, R.string.places_and_terms)) addTab(newTab().setText(label), false)
         }
-        limit = ctx.text(type = Type.SMALL, color = R.color.ink_muted)
+        limitText = ctx.text(type = Type.SMALL, color = R.color.ink_muted)
+        showAll = ctx.button(s(R.string.show_all), Kind.TEXT) { host.switchShowAll(key) { refresh() } }
         box.add(tabs)
-        box.add(limit, start = EDGE, end = EDGE, top = 12)
+        box.add(ctx.row {
+            add(limitText, 0, WRAP, weight = 1f)
+            add(showAll, WRAP, start = 8)
+        }, start = EDGE, end = 8, top = 4)
         this.tabs = tabs
     }
 
@@ -156,8 +165,9 @@ internal class LoreScreen(host: Shell, key: String, title: String, reach: Reach,
 
     override fun LinearLayout.show(k: Knowledge, until: Int) {
         val read = k.lore?.read(until).orEmpty()
-        limit.text = read.lastOrNull()?.let { s(R.string.known_up_to, chapterName(it)) }.orEmpty()
-        limit.visibility = if (read.isEmpty()) View.GONE else View.VISIBLE
+        limitText.text = if (k.all) s(R.string.showing_all) else read.lastOrNull()?.let { s(R.string.known_up_to, chapterName(it)) }.orEmpty()
+        showAll.text = s(if (k.all) R.string.hide_again else R.string.show_all)
+        showAll.visibility = if (k.lore == null || k.lore.isEmpty) View.GONE else View.VISIBLE
         when {
             k.lore == null || k.lore.isEmpty -> add(ctx.text(s(R.string.no_knowledge)), top = 16)
             read.isEmpty() -> add(ctx.text(s(R.string.nothing_known_yet)), top = 16)
@@ -181,7 +191,7 @@ internal class LoreScreen(host: Shell, key: String, title: String, reach: Reach,
     private fun LinearLayout.story(k: Knowledge, read: List<LoreChapter>) {
         val told = read.filter { it.summary.isNotBlank() }
         val latest = told.lastOrNull() ?: return add(ctx.text(s(R.string.nothing_known_yet)), top = 16).let { }
-        add(ctx.text(s(R.string.last_finished_chapter), Type.SMALL, R.color.ink_muted), top = 20)
+        add(ctx.text(s(if (k.all) R.string.last_chapter else R.string.last_finished_chapter), Type.SMALL, R.color.ink_muted), top = 20)
         add(ctx.heading(chapterName(latest)), top = 2)
         prose(latest.summary, top = 8)
         add(ctx.button(s(R.string.who_was_there), Kind.TEXT) { host.open(ChapterLoreScreen(host, k, latest.index)) }.apply { setPadding(0, 0, ctx.dp(12), 0) }, WRAP, top = 4)
@@ -308,6 +318,9 @@ internal class FoundScreen(host: Shell, k: Knowledge, private val word: String) 
 internal class RecapScreen(host: Shell, key: String, title: String, reach: Reach) :
     KnowledgeScreen(host, host.context.getString(R.string.where_was_i), { Knowledge.load(host.lorecue, key, title, reach) }) {
 
+    /** This is about the position, also for somebody who wants to see all. */
+    override fun limit(k: Knowledge): Int = k.position
+
     override fun LinearLayout.show(k: Knowledge, until: Int) {
         add(ctx.text(k.title, Type.LABEL, R.color.ink_muted), top = 4)
         val passage = Recap.passage(k.text, until)
@@ -325,6 +338,21 @@ internal class RecapScreen(host: Shell, key: String, title: String, reach: Reach
         if (chapter != null) add(ctx.heading(chapter), top = 2)
         for (p in passage) add(ctx.text(p, Type.PROSE), top = 8)
     }
+}
+
+/** Lifts the limit for a book after a warning, or puts it back. */
+internal fun Shell.switchShowAll(key: String, done: () -> Unit) {
+    fun set(on: Boolean) {
+        lorecue.read.showAll(key, on)
+        done()
+    }
+    if (lorecue.read.showsAll(key)) return set(false)
+    MaterialAlertDialogBuilder(context)
+        .setTitle(R.string.show_all_title)
+        .setMessage(R.string.show_all_text)
+        .setNegativeButton(R.string.cancel, null)
+        .setPositiveButton(R.string.show_all) { _, _ -> set(true) }
+        .show()
 }
 
 /** The offer "Where was I?" after a long break, with a way to dismiss it. */

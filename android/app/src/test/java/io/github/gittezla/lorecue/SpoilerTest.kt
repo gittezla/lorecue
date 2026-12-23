@@ -81,6 +81,38 @@ class SpoilerTest {
         assertTrue(rig.everyPage(fixed(end)).getValue("Edward Hyde").any { "LATER" in it })
     }
 
+    /** Only after a warning, only for this book, and it can be taken back. "Where was I?" stays with the position. */
+    @Test
+    fun theWholeBookIsShownOnRequest() = ScreenRig().use { rig ->
+        val reach = fixed(DemoText.starts[2])
+        rig.open { LoreScreen(it, key, title, reach, LoreScreen.PEOPLE) }
+        rig.tap("Show all")
+        assertTrue("nothing changes before the answer", rig.texts().none { "Guest" in it })
+        rig.tap("Cancel", checkNotNull(rig.dialog()))
+        assertFalse(rig.lorecue.read.showsAll(key))
+        rig.tap("Show all")
+        rig.tap("Show all", checkNotNull(rig.dialog()))
+        assertTrue(rig.texts().toString(), "Whole book, with spoilers" in rig.texts() && rig.texts().any { "Guest" in it })
+        val pages = rig.everyPage(reach)
+        assertTrue(pages.getValue("Edward Hyde").any { "LATER" in it })
+        assertTrue(pages.getValue("recap").none { "LATER" in it })
+        assertFalse("another book keeps its limit", rig.lorecue.read.showsAll("frankenstein"))
+
+        rig.open { AskScreen(it, key, title, reach) }
+        val example = rig.shell.resources.getString(R.string.ask_example_1)
+        rig.waitFor("The examples") { example in rig.texts() }
+        rig.tap(example)
+        rig.waitFor("The answer") { "An answer." in rig.texts() }
+        assertEquals(end, JSONObject(rig.server.requests.single { it.first == "POST /v1/books/$key/ask" }.second).getInt("until"))
+
+        rig.open { LoreScreen(it, key, title, reach, LoreScreen.PEOPLE) }
+        rig.tap("Hide again")
+        assertTrue(rig.everyPage(reach).values.flatten().none { "LATER" in it || "Guest" in it })
+        rig.open { AskScreen(it, key, title, reach) }
+        rig.waitFor("The conversation") { example in rig.texts() }
+        assertFalse("An answer." in rig.texts())
+    }
+
     /** The position comes from the phone's own records, by listening or by reading, whichever was last. */
     @Test
     fun theStoredPositionDecides() = ScreenRig().use { rig ->

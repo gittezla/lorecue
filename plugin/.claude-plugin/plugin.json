@@ -1,6 +1,6 @@
 {
   "name": "lorecue",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Reads a book from your Lorecue server chapter by chapter and saves summaries, characters, places and relations",
   "author": { "name": "gittezla", "url": "https://github.com/gittezla" },
   "homepage": "https://github.com/gittezla/lorecue",

@@ -570,6 +570,11 @@ class ReadStore(
     // ---- "Where was I?" ----
 
     /** When the offer "Where was I?" for this text was last dismissed, 0 = never. */
+    /** The user wants to see the knowledge about the whole book, not only up to the position. Off for every book until it is chosen. */
+    fun showsAll(key: String): Boolean = sp.getBoolean("all.$key", false)
+
+    fun showAll(key: String, on: Boolean) = sp.edit { if (on) putBoolean("all.$key", true) else remove("all.$key") }
+
     fun recapClosedAt(key: String): Long = sp.getLong("recap.$key", 0)
 
     fun closeRecap(key: String, at: Long = System.currentTimeMillis()) = sp.edit { putLong("recap.$key", at) }
@@ -635,7 +640,7 @@ class ReadStore(
 
     private companion object {
         const val CHAT_FILE = ".questions.json"
-        val PERSONAL = listOf("pos.", "marks.", "recap.", "jump.")
+        val PERSONAL = listOf("pos.", "marks.", "recap.", "jump.", "all.")
 
         /** So long the reader waits for a new version if there is a text already. */
         const val PATIENCE_MS = 3000L

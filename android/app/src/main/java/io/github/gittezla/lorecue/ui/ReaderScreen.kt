@@ -796,8 +796,9 @@ internal class ReaderScreen(
         val entries = ArrayList<Pair<String, () -> Unit>>()
         if (word != null) {
             val known = lore
-            if (known != null && known.find(word, until(t)).size > 0) {
-                entries += s(R.string.who_is, word) to { FoundScreen.open(host, Knowledge(key, title.text.toString(), t, known, this), word) }
+            val knowledge = Knowledge(lorecue, key, title.text.toString(), t, known, this)
+            if (known != null && known.find(word, knowledge.until).size > 0) {
+                entries += s(R.string.who_is, word) to { FoundScreen.open(host, knowledge, word) }
             }
             val found = chapterPassages(t, word, sentence)
             if (found.isNotEmpty()) entries += ctx.resources.getQuantityString(R.plurals.earlier_in_chapter, found.size, found.size, word) to {

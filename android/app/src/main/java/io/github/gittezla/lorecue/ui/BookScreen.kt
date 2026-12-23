@@ -281,8 +281,9 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
         add(ctx.heading(s(R.string.about_this_book)), top = 20)
         val summaries = lorecue.read.entry(key)?.summaries
         val access = lorecue.prefs.summaryAccess
+        val all = lorecue.read.showsAll(key)
         val note = when {
-            known -> R.string.spoiler_note
+            known -> if (all) R.string.spoiler_note_all else R.string.spoiler_note
             // What to do about it stands below
             summaries?.active == true || access != SummaryAccess.NONE -> if (ask) R.string.ask_already else null
             ask -> R.string.no_knowledge_ask
@@ -300,6 +301,9 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
         if (ask) add(ctx.item(s(R.string.ask), icon = R.drawable.ic_question) { host.open(AskScreen(host, key, b.title, reach)) })
         if (known && access != SummaryAccess.NONE && summaries?.active == false && summaries.state != Summaries.State.COMPLETE) makeSummaries(key, summaries)
         add(ctx.item(s(R.string.where_was_i), icon = R.drawable.ic_recap) { host.open(RecapScreen(host, key, b.title, reach)) })
+        if (known) add(ctx.item(s(if (all) R.string.only_known else R.string.show_all_title), s(if (all) R.string.only_known_text else R.string.show_all_hint), if (all) R.drawable.ic_check else R.drawable.ic_eye) {
+            host.switchShowAll(key) { if (host.isCurrent(this@BookScreen)) render() }
+        })
     }
 
     /** Has the book read by the AI of the server, or goes on where that stopped. */
@@ -324,6 +328,7 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
             pad(16, 14)
             add(ctx.text(s(R.string.summaries_coming), Type.LABEL_MEDIUM))
             add(summaryNotice.view, top = 4)
+            add(ctx.text(s(R.string.summaries_go_on_without_you), Type.SMALL, R.color.ink_muted), top = 8)
             if (now.job.isNotEmpty()) add(ctx.button(s(R.string.summaries_stop)) {
                 host.stopSummaries(now.job) { if (host.isCurrent(this@BookScreen)) render() }
             }, width = ViewGroup.LayoutParams.WRAP_CONTENT, top = 12)

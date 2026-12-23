@@ -25,14 +25,21 @@ internal class HeardReach(private val position: () -> Double) : Reach {
 }
 
 /** Text and knowledge of a book together with the position. [lore] is null if there is no knowledge that fits the text. */
-internal class Knowledge(val key: String, val title: String, val text: ReadBook, val lore: Lore?, private val reach: Reach) {
-    val until: Int get() = reach.until(text)
+internal class Knowledge(private val lorecue: Lorecue, val key: String, val title: String, val text: ReadBook, val lore: Lore?, private val reach: Reach) {
+    /** The user lifted the limit for this book, see [io.github.gittezla.lorecue.data.ReadStore.showsAll]. */
+    val all: Boolean get() = lorecue.read.showsAll(key)
+
+    /** Where the user is in the book. */
+    val position: Int get() = reach.until(text)
+
+    /** Up to where something may be shown. That is the position, unless the user wants to see all. */
+    val until: Int get() = if (all) text.sentences.size else position
 
     companion object {
         /** Blocks. null if the text is neither on the phone nor on a server that can be reached. */
         fun load(lorecue: Lorecue, key: String, title: String, reach: Reach): Knowledge? {
             val text = lorecue.read.loadLocal(key)?.takeIf { lorecue.read.current(key) } ?: lorecue.read.load(key) ?: return null
-            return Knowledge(key, title, text, lorecue.read.lore(key)?.takeIf { it.fits(text) }, reach)
+            return Knowledge(lorecue, key, title, text, lorecue.read.lore(key)?.takeIf { it.fits(text) }, reach)
         }
     }
 }

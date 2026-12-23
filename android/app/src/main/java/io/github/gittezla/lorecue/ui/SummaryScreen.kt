@@ -106,6 +106,7 @@ internal class SummaryScreen(host: Shell, private val key: String, private val t
                 s(R.string.summaries_cost), s(R.string.summaries_cost_text, chapters, if (usd != null) dollars(e.limit) else s(R.string.summaries_tokens, thousands(e.limit))),
                 value = if (usd != null) s(R.string.summaries_about, dollars(usd)) else s(R.string.summaries_tokens, thousands(e.tokens.toDouble())),
             ),
+            ctx.item(s(R.string.summaries_on_server), s(R.string.summaries_on_server_text)),
         ), top = 12)
         if (problem.isNotEmpty()) add(ctx.text(problem, Type.LABEL, R.color.danger).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, top = 12)
         add(ctx.button(s(R.string.summaries_start), Kind.FILLED) { start(e) }.apply { isEnabled = !starting && e.chapters > 0 }, top = 14)

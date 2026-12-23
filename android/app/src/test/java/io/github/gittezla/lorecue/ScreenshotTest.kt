@@ -119,9 +119,12 @@ class ScreenshotTest {
         rig.open { PlayerScreen(it, DemoText.ITEM) }
         rig.save("player")
 
-        rig.open { ReaderScreen(it, DemoText.KEY, DemoText.ITEM, follow = true) }
+        val along = rig.open { ReaderScreen(it, DemoText.KEY, DemoText.ITEM, follow = true) }
         rig.waitFor("The page") { rig.texts().none { it == "Loading" } }
         rig.save("reading-along")
+        ReaderScreen::class.java.getDeclaredMethod("sentenceMenu", Int::class.java, String::class.java).apply { isAccessible = true }.invoke(along, DemoText.starts[2] + 1, "Utterson")
+        rig.save("look-up")
+        checkNotNull(rig.dialog()).let { org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss() }
         val reader = rig.open { ReaderScreen(it, "frankenstein", null) } as ReaderScreen
         rig.waitFor("The page") { rig.texts().none { it == "Loading" } }
         rig.save("reading")
@@ -145,6 +148,9 @@ class ScreenshotTest {
         rig.save("story")
         rig.open { LoreScreen(it, DemoText.KEY, DemoText.TITLE, reach, LoreScreen.PEOPLE) }
         rig.save("characters")
+        rig.tap("Show all")
+        rig.save("show-all")
+        rig.tap("Cancel", checkNotNull(rig.dialog()))
         rig.open { LoreScreen(it, DemoText.KEY, DemoText.TITLE, reach, LoreScreen.TOPICS) }
         rig.save("places")
         val known = checkNotNull(Knowledge.load(rig.lorecue, DemoText.KEY, DemoText.TITLE, reach))
@@ -183,7 +189,7 @@ class ScreenshotTest {
         rig.scrollTo("About this book")
         rig.save("book-no-summaries")
         rig.tap("Create summaries and characters")
-        rig.waitFor("The estimate") { "about $0.84" in rig.texts() }
+        rig.waitFor("The estimate") { "about $0.45" in rig.texts() }
         rig.save("summaries")
         rig.scrollTo("With Claude Code or Codex")
         rig.save("summaries-agent")
@@ -191,7 +197,7 @@ class ScreenshotTest {
         rig.waitFor("The providers") { "OpenAI" in rig.texts() }
         rig.save("ai")
         rig.tap("Model for summaries")
-        rig.waitFor("The models") { "writer/large-model" in rig.texts() }
+        rig.waitFor("The models") { "anthropic/claude-opus-5.6" in rig.texts() }
         rig.save("ai-models")
         rig.server.summaries = JSONObject().put("state", "running").put("done", 4).put("chapters", 10).put("job", "job-1")
         rig.lorecue.read.refreshList()

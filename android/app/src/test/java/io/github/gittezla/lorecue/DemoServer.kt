@@ -127,8 +127,9 @@ class DemoServer(covers: DemoCovers? = null) : AutoCloseable {
                     JSONObject().put("id", id).put("name", name).put("ready", id in keys).put("model", if (id == "openrouter") model else "").put("askModel", if (id == "openrouter") askModel else "")
                 })))
             }
-            path == "/v1/ai/models" -> json(JSONObject().put("novel", r.url.queryParameter("key").isNullOrEmpty()).put("suggested", "writer/medium-model").put("models", JSONArray(listOf(
-                "writer/large-model" to 4.1, "writer/medium-model" to 0.84, "writer/small-model" to 0.004, "other/new-model" to null,
+            path == "/v1/ai/models" -> json(JSONObject().put("novel", r.url.queryParameter("key").isNullOrEmpty()).put("suggested", "anthropic/claude-sonnet-5.6").put("models", JSONArray(listOf(
+                "anthropic/claude-haiku-5.5" to 0.02, "anthropic/claude-opus-5.6" to 0.91, "anthropic/claude-sonnet-5.6" to 0.45,
+                "openai/gpt-6-luna" to 0.02, "openai/gpt-6.2-sol" to 0.45, "someone/new-model" to null,
             ).map { (id, usd) -> JSONObject().put("id", id).put("usd", usd ?: JSONObject.NULL) })))
             path == "/v1/jobs" && r.method == "POST" -> {
                 summaries = JSONObject().put("state", "waiting").put("done", 0).put("chapters", 10).put("job", "job-1")
@@ -160,14 +161,14 @@ class DemoServer(covers: DemoCovers? = null) : AutoCloseable {
     val keys = CopyOnWriteArrayList(listOf("openrouter"))
 
     @Volatile
-    var model = "writer/medium-model"
+    var model = "anthropic/claude-sonnet-5.6"
 
     @Volatile
-    var askModel = "writer/small-model"
+    var askModel = "anthropic/claude-haiku-5.5"
 
     /** The answer to the question what a book would cost. null is a failure. */
     @Volatile
-    var estimate: JSONObject? = JSONObject().put("usd", 0.84).put("inputTokens", 90_000).put("outputTokens", 21_000).put("model", "small-model").put("providerName", "OpenRouter").put("limit", 1.68)
+    var estimate: JSONObject? = JSONObject().put("usd", 0.45).put("inputTokens", 90_000).put("outputTokens", 21_000).put("model", "anthropic/claude-sonnet-5.6").put("providerName", "OpenRouter").put("limit", 0.91)
         .put("chapters", 10).put("leftOut", JSONArray().put(JSONObject().put("index", 0)))
 
     private fun texts(): JSONObject {
