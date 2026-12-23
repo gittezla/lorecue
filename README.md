@@ -243,11 +243,10 @@ The calls between app and server are described in [docs/api.md](docs/api.md).
 This is version 0.7.1 and it is new. Lorecue comes from an app I made for myself and use with my own library. For this
 version the design, the server and the setup were made anew, so expect rough edges.
 
-App and server have automated tests. The calls to OpenAI, Anthropic and OpenRouter have only been tested against stand-ins
-so far. The skill for reading books was made with Claude Code, and Codex has read a few chapters with it. GitHub Copilot has
-not been tried yet. If
-something does not work, please open an issue and say which phone, which server, which agent and which Audiobookshelf
-version you use.
+App and server have automated tests. One real book has been read through OpenRouter so far. The direct calls to OpenAI and
+Anthropic have only been tested against stand-ins. The skill for reading books was made with Claude Code, and Codex has read a
+few chapters with it. GitHub Copilot has not been tried yet. If something does not work, please open an issue and say which
+phone, which server, which agent and which Audiobookshelf version you use.
 
 Most of the code was written with Claude Code.
 
