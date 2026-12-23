@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Themes for the reader, ready-made ones and your own
+- The texts of all books can be downloaded at once
+- The controls hide while you read, and a tap in the middle of the page brings them back
+- Clearer settings, characters, places and statistics in the app
+- The setup page has an overview, first steps and covers
+- HTTPS with Tailscale, your own proxy or the included Caddy file
+
 ## 0.1.0
 
 First version.

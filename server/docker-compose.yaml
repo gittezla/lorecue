@@ -28,7 +28,7 @@ services:
   server:
     <<: *common
     build: .
-    image: lorecue-server:0.1.0
+    image: lorecue-server:0.2.0
     ports: ["${BIND_IP:-0.0.0.0}:${PORT:-8674}:8674"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
@@ -48,7 +48,7 @@ services:
   transcriber:
     <<: *common
     build: ./transcriber
-    image: lorecue-transcriber:0.1.0
+    image: lorecue-transcriber:0.2.0
     environment:
       TZ: "${TZ:-Etc/UTC}"
       WHISPER_MODEL: "${WHISPER_MODEL:-base}"

@@ -33,7 +33,7 @@ Trouble with the key of an AI provider is never a 401, because the app would tak
 
 | Call | What |
 | --- | --- |
-| `GET /ping` | `{"service":"lorecue","version":"0.1.0","api":1}`, no sign-in |
+| `GET /ping` | `{"service":"lorecue","version":"0.2.0","api":1}`, no sign-in |
 | `GET /v1/books` | `{"books":[Book],"features":{"ask":true}}` |
 | `GET /v1/books/{key}/text` | Text |
 | `GET /v1/books/{key}/images/{n}` | image file |
