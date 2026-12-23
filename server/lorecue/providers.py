@@ -16,7 +16,7 @@ URLS = {"anthropic": "https://api.anthropic.com", "openai": "https://api.openai.
 KEY_OF = {"anthropic": "anthropic_api_key", "openai": "openai_api_key", "openrouter": "openrouter_api_key", "custom": "custom_api_key"}
 SUGGESTED = {"anthropic": "claude-opus-5-6", "openai": "gpt-6.2-sol", "openrouter": "anthropic/claude-sonnet-5.6", "custom": ""}
 # Lists of models also have some for pictures, speech and search, which cannot read a book
-OTHER_USE = re.compile(r"embed|whisper|tts|dall-e|image|moderation|realtime|audio|transcribe|rerank|guard", re.I)
+OTHER_USE = re.compile(r"embed|whisper|tts|dall-e|image|moderation|realtime|audio|transcribe|rerank|guard|:batch$", re.I)
 EFFORTS = ("", "low", "medium", "high")
 ANTHROPIC_VERSION = "2026-10-21"
 CHARS_PER_TOKEN = {"anthropic": 2.5}         # other tokenizers need fewer tokens for the same text

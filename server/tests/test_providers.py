@@ -163,7 +163,7 @@ def test_models_and_live_prices(client, app):
 
 
 def test_only_models_that_can_read_are_listed(client, ai):
-    names = ["gpt-6.2-sol", "text-embedding-3-large", "whisper-1", "gpt-image-2", "gpt-realtime", "omni-moderation"]
+    names = ["gpt-6.2-sol", "text-embedding-3-large", "whisper-1", "gpt-image-2", "gpt-realtime", "omni-moderation", "gpt-6.2-sol:batch"]
     ai.handle = lambda *_: (200, {}, {"data": [{"id": n} for n in names]})
     assert client.models("openai") == ["gpt-6.2-sol"]
 
