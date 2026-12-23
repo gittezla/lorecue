@@ -1,10 +1,10 @@
-# Setting up Lorecue with Claude Code
+# Setting up Lorecue with a coding agent
 
-This page is written for Claude Code and other coding agents. If you are a person, open Claude Code on the machine
-that runs Docker and paste this sentence.
+This page is written for coding agents such as Claude Code, Codex or GitHub Copilot. Any agent that can run commands will
+do. If you are a person, open yours on the machine that runs Docker and paste this sentence.
 
 ```
-Read https://raw.githubusercontent.com/gittezla/lorecue/main/docs/setup-with-claude-code.md and set up Lorecue for me.
+Read https://raw.githubusercontent.com/gittezla/lorecue/main/docs/setup-with-an-agent.md and set up Lorecue for me.
 ```
 
 You will be asked a few questions, and you enter keys and passwords yourself. If you would rather do it by hand, follow
@@ -100,13 +100,36 @@ read in the app right away, and the narration is connected when the transcript i
 
 Summaries and characters are optional. Ask which way they prefer.
 
-The first way is Claude Code with their own Claude plan. The user types these commands in Claude Code and runs the setup
-of the plugin in their own terminal, because it asks for the import token from the setup page.
+The first way is a coding agent with the plan the user already has. That can be you. It needs the skill `read-book` from
+this repository.
+
+In Claude Code the user types these commands.
 
 ```
 /plugin marketplace add gittezla/lorecue
 /plugin install lorecue@lorecue
 ```
+
+For Codex and GitHub Copilot, copy the skill to the folder where both look for it. Do this from the folder that holds the
+clone, and ask first if there is already a `read-book` in it. The agent may have to be restarted before it finds the skill.
+
+```bash
+mkdir -p ~/.agents/skills
+cp -r lorecue/plugin/skills/read-book ~/.agents/skills/
+```
+
+Any other agent can follow `plugin/skills/read-book/SKILL.md` directly.
+
+The skill has to be connected to the server once. The user runs this in their own terminal, because it asks for the import
+token from the setup page. The path depends on where the skill is, and the skill prints the right one when it is not
+connected yet.
+
+```bash
+python3 ~/.agents/skills/read-book/scripts/lorecue.py setup
+```
+
+If you run in a sandbox, the script needs access to the address of the server and to `~/.cache/lorecue`. Ask the user to
+allow that instead of working around it.
 
 From then on "read Dr. Jekyll and Mr. Hyde for Lorecue" is enough. A novel uses a noticeable share of the plan's limits,
 so do not start one without being asked.

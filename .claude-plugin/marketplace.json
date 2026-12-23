@@ -1,7 +1,7 @@
 {
   "name": "lorecue",
   "owner": { "name": "gittezla", "url": "https://github.com/gittezla" },
-  "metadata": { "description": "Make spoiler-free book knowledge for the Lorecue app with your own Claude Code" },
+  "metadata": { "description": "Make spoiler-free book knowledge for the Lorecue app with your own coding agent" },
   "plugins": [
     {
       "name": "lorecue",

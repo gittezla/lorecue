@@ -68,7 +68,7 @@ def test_names_stay_the_same():
 
 
 def put(app, n, **more):
-    return app.knowledge.put("story", n, entry(n, **more), "claude-code")
+    return app.knowledge.put("story", n, entry(n, **more), "agent")
 
 
 def test_document_and_state(ready):

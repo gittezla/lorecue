@@ -3,7 +3,7 @@
     python3 server/tests/smoke/run.py
 
 Needs Docker, espeak-ng and ffmpeg. Audiobookshelf is a stand-in, the audiobook is spoken by espeak-ng, the speech model is
-the smallest one and is really downloaded. The Claude Code plugin saves one chapter at the end. Used by the CI.
+the smallest one and is really downloaded. The skill for coding agents saves one chapter at the end. Used by the CI.
 """
 import json
 import os
@@ -105,7 +105,7 @@ def main():
         home = {**os.environ, "XDG_CONFIG_HOME": str(config), "XDG_CACHE_HOME": str(folder / "cache")}
 
         def plugin(*args):
-            return run(sys.executable, str(ROOT / "plugin/scripts/lorecue.py"), *args, env=home, capture_output=True).stdout
+            return run(sys.executable, str(ROOT / "plugin/skills/read-book/scripts/lorecue.py"), *args, env=home, capture_output=True).stdout
         step = dict(line.split(": ", 1) for line in plugin("next", "harbour").splitlines() if ": " in line)
         number = int(step["index"])
         Path(step["entry"]).write_text(json.dumps({

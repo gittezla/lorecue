@@ -59,13 +59,13 @@ audiobook, -1 if it is not spoken; left out for books without audio. `styles` ma
 
 ## Knowledge
 
-One JSON file per book, the same whether it was made with an API key or with Claude Code.
+One JSON file per book, the same whether it was made with an API key or by a coding agent.
 
 ```json
 {
   "format": 1,
   "key": "…", "textVersion": "…", "language": "en",
-  "madeWith": "claude-code | anthropic | openai | openrouter", "model": "…", "createdAt": "2026-01-01T00:00:00Z",
+  "madeWith": "agent | anthropic | openai | openrouter", "model": "…", "createdAt": "2026-01-01T00:00:00Z",
   "chapters": [
     {
       "index": 3, "title": "Search for Mr. Hyde", "from": 120, "until": 310,
@@ -102,7 +102,7 @@ One JSON file per book, the same whether it was made with an API key or with Cla
 | `GET /v1/jobs/estimate?key=…` | `{"inputTokens","outputTokens","usd","model","note"}` |
 
 These need an admin's token or `Authorization: Bearer <import token>`. The import token is made by the server at first
-start, shown on the setup page, and meant for the Claude Code plugin. It sees all books, but it cannot ask questions or read backups.
+start, shown on the setup page, and meant for the skill for coding agents. It sees all books, but it cannot ask questions or read backups.
 
 The server refuses an entry with a name that has not come up in the text yet, a copied passage of 25 words or more, a
 relation to an unknown character, an unknown field or a text that is too long. It uses its own chapter titles.

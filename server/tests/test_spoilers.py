@@ -29,7 +29,7 @@ def highest(text):
 def know(app, chapters=range(5)):
     for n in chapters:
         app.knowledge.put("story", n, entry(n, summary=f"Secret{n} came out.", characters=[person("River", portrait=f"Secret{n} of the river.")],
-                                            terms=[{"name": f"House {n}", "aliases": [], "kind": "place", "text": f"Secret{n} in the house."}]), "claude-code")
+                                            terms=[{"name": f"House {n}", "aliases": [], "kind": "place", "text": f"Secret{n} in the house."}]), "agent")
 
 
 @pytest.fixture

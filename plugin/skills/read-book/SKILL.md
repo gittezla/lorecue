@@ -9,7 +9,9 @@ The user has a Lorecue server with their own books. You read one book in order a
 app shows an entry only after the user has finished that chapter, so every entry must be true to what is known at
 the end of its chapter and nothing more.
 
-The tool is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lorecue.py"`, called `lorecue.py` below.
+The tool is `scripts/lorecue.py` in the folder of this skill, called `lorecue.py` below. Run it with `python3` and its full
+path. It needs access to the address of the Lorecue server and writes its files to `~/.cache/lorecue`. If a sandbox blocks
+one of the two, ask the user to allow it.
 
 ## Before you start
 

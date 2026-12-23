@@ -431,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(model, str) or len(model) > 200 or not isinstance(language, str) or not re.fullmatch(r"([a-z]{2,3})?", language):
             raise Fail("bad_request", "model or language is not valid.")
         try:
-            self.app.knowledge.put(key, i, body, "claude-code", model, language)
+            self.app.knowledge.put(key, i, body, "agent", model, language)
         except Rejected as error:
             raise Fail("bad_request", "The entry breaks some rules.", problems=error.problems) from None
         self.reply({"saved": True, "index": i, "knowledgeVersion": self.app.knowledge.version(key)})

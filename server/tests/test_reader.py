@@ -87,7 +87,7 @@ def test_unknown_price_needs_a_limit_in_tokens(reader, ready, ai):
 def test_estimate(reader, ready):
     first = reader.estimate("story")
     assert first["usd"] > 0 and first["inputTokens"] > 0 and first["outputTokens"] > 0 and "2026" in first["note"]
-    ready.knowledge.put("story", 0, entry(0), "claude-code")
+    ready.knowledge.put("story", 0, entry(0), "agent")
     assert reader.estimate("story")["usd"] < first["usd"]
     ready.settings.update(provider="")
     with pytest.raises(JobError) as error:

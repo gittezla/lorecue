@@ -6,7 +6,7 @@ from . import checks
 from .store import dump, now_iso, read_json, write_json
 from .words import fold
 
-WRITERS = {"claude-code": "claude-code", "anthropic": "anthropic", "openai": "openai", "openrouter": "openrouter",
+WRITERS = {"agent": "agent", "anthropic": "anthropic", "openai": "openai", "openrouter": "openrouter",
            "custom": "openai"}               # the format knows four names, a custom address speaks the OpenAI format
 
 

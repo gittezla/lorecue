@@ -25,7 +25,7 @@ KEY = re.compile(r"[0-9A-Za-z_-]{1,64}")
 
 
 class Problem(Exception):
-    """Something the user or Claude can act on; shown without a traceback."""
+    """Something the user or the agent can act on; shown without a traceback."""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -98,7 +98,7 @@ def setup():
     with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         json.dump({"server": server, "token": token}, f)
     fresh.replace(CONFIG)
-    print(f"Connected, {len(books)} books found. You can go back to Claude Code.")
+    print(f"Connected, {len(books)} books found. You can go back to your agent.")
 
 
 def books():

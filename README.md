@@ -21,7 +21,7 @@ app is free, comes as an APK from the [releases page](../../releases/latest), an
 | Listen | The app and Audiobookshelf |
 | Read | The same plus the Lorecue server and an EPUB |
 | Listen and read along | The same plus the audiobook and the EPUB of the same edition |
-| See summaries and characters, ask about the book | The same plus an AI, either with an API key or with Claude Code |
+| See summaries and characters, ask about the book | The same plus an AI, either with an API key or with a coding agent such as Claude Code, Codex or GitHub Copilot |
 
 You can start with the first row and add the rest later. Without the Lorecue server the app is a normal audiobook player
 with chapters, downloads, sleep timer, Android Auto and progress that syncs with Audiobookshelf.
@@ -49,11 +49,12 @@ Enter a key of OpenAI, Anthropic (Claude) or OpenRouter on the setup page of you
 budget. The server shows an estimate first and stops before the budget is exceeded. Any service that speaks the format of
 OpenAI should work too, so a model on your own hardware is possible.
 
-### With Claude Code
+### With a coding agent
 
-If you have a Claude plan, install the plugin from this repository in Claude Code and tell it which book to read. It then
-uses your plan and no API key. The app and the server never see your Claude account. Questions in the app still need an
-API key.
+If you already pay for a plan that includes a coding agent, for example Claude Code, Codex or GitHub Copilot, it can read
+the book for you. Install [the skill](#the-skill-for-reading-books) from this repository and tell the agent which book you
+want. It then uses your plan and no API key. The app and the server never see that account. Questions in the app still need
+an API key.
 
 ### Before you start
 
@@ -78,10 +79,11 @@ small NAS is enough, but a book takes a few hours there.
 
 There are two ways to install it.
 
-You can let Claude Code do it. Open Claude Code on that machine and paste this.
+You can let a coding agent do it. Claude Code, Codex, GitHub Copilot or a similar tool will do, in the terminal or as a
+desktop app, as long as it can run commands on that machine. Open it there and paste this.
 
 ```
-Read https://raw.githubusercontent.com/gittezla/lorecue/main/docs/setup-with-claude-code.md and set up Lorecue for me.
+Read https://raw.githubusercontent.com/gittezla/lorecue/main/docs/setup-with-an-agent.md and set up Lorecue for me.
 ```
 
 It checks what is there, asks you for two things, starts the containers and tests the result. Keys and passwords you enter
@@ -96,18 +98,32 @@ port 8674.
 Then add the address of the Lorecue server in the settings of the app. It uses your Audiobookshelf account, and everybody
 only sees the books Audiobookshelf shows them.
 
-### The Claude Code plugin
+### The skill for reading books
 
-Type this in Claude Code.
+It is an ordinary agent skill, a folder with instructions and a small Python script. You only need it if a coding agent
+should make the summaries.
+
+In Claude Code you install it as a plugin.
 
 ```
 /plugin marketplace add gittezla/lorecue
 /plugin install lorecue@lorecue
 ```
 
+Codex and GitHub Copilot both look for skills in `~/.agents/skills`, so a copy there is enough.
+
+```bash
+git clone https://github.com/gittezla/lorecue.git
+mkdir -p ~/.agents/skills
+cp -r lorecue/plugin/skills/read-book ~/.agents/skills/
+```
+
+With any other agent, clone the repository and tell it to follow `plugin/skills/read-book/SKILL.md`.
+
 Then ask for a book, for example "read Dr. Jekyll and Mr. Hyde for Lorecue". The first time it shows you a command that
-connects it to your server. A novel uses a noticeable part of the limits of a Claude plan. You can stop at any time and go
-on later, finished chapters stay.
+connects it to your server. Some agents run in a sandbox and ask before they reach your server or write to `~/.cache`. The
+skill needs both. A novel uses a noticeable part of the limits of a plan. You can stop at any time and go on later,
+finished chapters stay.
 
 ## How it works
 
@@ -120,7 +136,7 @@ on later, finished chapters stay.
       └──────────────────────>  Lorecue server      text, times, summaries
                                       ▲
                      ┌────────────────┴────────────────┐
-              API key of an AI provider       Claude Code with your plan
+              API key of an AI provider      a coding agent with your plan
                        (only for summaries and questions)
 ```
 
@@ -146,8 +162,9 @@ This is version 0.1.0 and it is new. Lorecue comes from an app I made for myself
 version the design, the server and the setup were made anew, so expect rough edges.
 
 App and server have automated tests. The calls to OpenAI, Anthropic and OpenRouter have only been tested against stand-ins
-so far. If something does not work, please open an issue and say which phone, which server and which Audiobookshelf version
-you use.
+so far, and the skill for reading books was made with Claude Code and has not been tried with other agents yet. If
+something does not work, please open an issue and say which phone, which server, which agent and which Audiobookshelf
+version you use.
 
 Most of the code was written with Claude Code.
 
@@ -160,4 +177,4 @@ AI provider.
 ## License
 
 [MIT](LICENSE). The bundled fonts are under the SIL Open Font License. Lorecue is not part of Audiobookshelf and has no
-connection to Anthropic or OpenAI. The pictures show public domain books with covers made for this page.
+connection to Anthropic, OpenAI or GitHub. The pictures show public domain books with covers made for this page.

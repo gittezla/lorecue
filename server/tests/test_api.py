@@ -60,7 +60,7 @@ def test_images(app, folder, abs_server, http):
 
 
 def test_users_only_see_what_audiobookshelf_shows_them(ready, http, abs_server):
-    ready.knowledge.put("story", 0, entry(0), "claude-code")
+    ready.knowledge.put("story", 0, entry(0), "agent")
     abs_server.hidden["reader-token"] = {"story"}
     assert http("GET", "/v1/books", token="reader-token")[1]["books"] == []
     assert len(http("GET", "/v1/books", token="admin-token")[1]["books"]) == 1
@@ -151,7 +151,7 @@ def test_import_calls(ready, http):
     assert http("GET", "/v1/books/story/state", token=token)[0] == 400
     status, knowledge = http("GET", "/v1/books/story/knowledge", token="reader-token")
     assert set(knowledge) == {"format", "key", "textVersion", "language", "madeWith", "model", "createdAt", "chapters"}
-    assert knowledge["madeWith"] == "claude-code" and set(knowledge["chapters"][0]) == {"index", "title", "from", "until", "summary", "characters", "terms", "relations"}
+    assert knowledge["madeWith"] == "agent" and set(knowledge["chapters"][0]) == {"index", "title", "from", "until", "summary", "characters", "terms", "relations"}
 
 
 def test_jobs_calls(ready, http, ai):
@@ -311,6 +311,6 @@ def test_books_on_the_setup_page(ready, http):
     (ready.data / "transcriber/status.json").write_text(json.dumps({"time": time.time(), "state": "idle", "errors": {"story": "Broken file."}}))
     row = http.setup("GET", "state")[1]["books"][0]
     assert (row["transcript"], row["problem"]) == ("failed", "Broken file.")
-    ready.knowledge.put("story", 0, entry(0), "claude-code")
+    ready.knowledge.put("story", 0, entry(0), "agent")
     assert http.setup("GET", "state")[1]["books"][0]["known"] == 1
     assert http.setup("POST", "forget", {"key": "story"})[0] == 200 and http.setup("POST", "forget", {"key": "story"})[0] == 404

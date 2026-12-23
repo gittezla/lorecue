@@ -10,7 +10,7 @@ import unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location("lorecue", Path(__file__).parents[1] / "scripts" / "lorecue.py")
+spec = importlib.util.spec_from_file_location("lorecue", Path(__file__).parents[1] / "skills" / "read-book" / "scripts" / "lorecue.py")
 lorecue = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lorecue)
 

@@ -4,7 +4,7 @@ This is the server part of Lorecue. It runs next to your Audiobookshelf and give
 
 - The text of your EPUBs, sentence by sentence.
 - The second at which each sentence is spoken in the audiobook, so that the text can follow the narration. The server finds this out by transcribing the audiobook on your own hardware.
-- Book knowledge, which means summaries, characters, places and relations for each chapter. It is optional and needs either an API key or Claude Code. The app only shows what you have already read or heard.
+- Book knowledge, which means summaries, characters, places and relations for each chapter. It is optional and needs either an API key or a coding agent such as Claude Code, Codex or GitHub Copilot. The app only shows what you have already read or heard.
 
 Your library is mounted read-only. Lorecue never changes a book and never writes anything into Audiobookshelf.
 
@@ -83,7 +83,7 @@ You can also put a key into a file in the folder `keys`. A file always wins over
 | `audiobookshelf_api_key` | Scanning the library |
 | `anthropic_api_key`, `openai_api_key`, `openrouter_api_key` | The AI providers |
 | `custom_api_key` | Another service that speaks the format of OpenAI, if it needs a key |
-| `import_token` | A token of your own choice for the Claude Code plugin |
+| `import_token` | A token of your own choice for the skill of your coding agent |
 
 ## Audiobooks and e-books
 
@@ -99,7 +99,7 @@ There are two ways to get it, and both write the same format.
 
 **With an API key.** Choose Anthropic, OpenAI, OpenRouter or the address of a compatible service on the setup page. Then open the details of a book, look at the estimate and set a budget. The estimate is rough, because nobody can know in advance how long a model thinks. The budget is a hard limit. A chapter is not started if the longest possible answer would no longer fit. The budget of a finished or stopped job is not carried over, and a new job goes on with the next open chapter.
 
-**With Claude Code.** The Lorecue plugin reads the book with your own Claude plan and sends the result here. It needs the address of the server and the import token from the setup page. Lorecue itself has no sign-in for Claude subscriptions.
+**With a coding agent.** Claude Code, Codex, GitHub Copilot or a similar agent reads the book with your own plan and sends the result here. The skill for that is described in the [main README](../README.md#the-skill-for-reading-books). It needs the address of the server and the import token from the setup page. Lorecue itself has no sign-in for such plans.
 
 A book is read strictly chapter by chapter, and a request never contains text from a later chapter. The server checks every entry. It refuses entries that are too long, that copy longer passages, or that use a name which only comes up later in the book. It cannot check whether a summary is right. Models make mistakes, and a model may know a famous book already, so a stray hint is possible in spite of the instructions.
 

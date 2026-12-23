@@ -245,5 +245,5 @@ object DemoKnowledge {
     )
 
     fun json(key: String = DemoText.KEY): String =
-        JSONObject().put("format", 1).put("key", key).put("textVersion", "v1").put("language", "en").put("madeWith", "claude-code").put("chapters", JSONArray(chapters)).toString()
+        JSONObject().put("format", 1).put("key", key).put("textVersion", "v1").put("language", "en").put("madeWith", "agent").put("chapters", JSONArray(chapters)).toString()
 }

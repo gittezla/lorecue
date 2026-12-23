@@ -1,4 +1,4 @@
-"""The command line, and the client of the Claude Code plugin against the running service. Both run as real processes."""
+"""The command line, and the client of the skill for coding agents against the running service. Both run as real processes."""
 import json
 import os
 import re
@@ -11,7 +11,7 @@ import pytest
 from fakes import entry, person
 
 ROOT = Path(__file__).parents[1]
-PLUGIN = ROOT.parent / "plugin" / "scripts" / "lorecue.py"
+PLUGIN = ROOT.parent / "plugin" / "skills" / "read-book" / "scripts" / "lorecue.py"
 
 
 def lorecue(app, *args, port=1, **more):
@@ -101,7 +101,7 @@ def test_the_plugin_reads_a_book(ready, http, tmp_path):
         r = plugin("save", "story", str(n))
         assert r.returncode == 0, r.stderr
     assert "The book is finished" in plugin("next", "story").stdout and "has knowledge" in plugin("books").stdout
-    assert http("GET", "/v1/books/story/knowledge", token="reader-token")[1]["madeWith"] == "claude-code"
+    assert http("GET", "/v1/books/story/knowledge", token="reader-token")[1]["madeWith"] == "agent"
 
 
 def test_words_people_see_follow_the_style_of_the_project():

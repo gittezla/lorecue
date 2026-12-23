@@ -122,7 +122,7 @@ def check(c):
     if settings and settings.get("customUrl"):
         names.append("a custom address")
     line("ok" if names else "note", f"AI key for {', '.join(names)}" if names else
-         "No AI key. Reading along works without one, summaries can also come from Claude Code")
+         "No AI key. Reading along works without one, summaries can also come from a coding agent")
     print("Everything is fine" if not bad else "Something needs attention, see the lines above")
     return 1 if bad else 0
 
