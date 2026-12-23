@@ -7,7 +7,7 @@ from lorecue.knowledge import Rejected
 
 
 def known(**more):
-    return checks.Known(**{"chapter": "Ann met Bob in Soho.", "so_far": "Ann met Bob in Soho.", "later": "Zelda came. Ann left.",
+    return checks.Known(**{"chapter": "Ann met Bob in Soho.", "so_far": "Ann met Bob in Soho.", "later": "Zelda came. Ann left. Then Bob Marsh met Zelda in the marshes and found out about the murder.",
                            "characters": [{"name": "Ann Lee", "aliases": ["the nurse"]}], **more})
 
 
@@ -32,7 +32,8 @@ def test_a_good_entry_has_no_problems():
     ({"characters": [person("B" * 121)]}, "at most 120"), ({"characters": [person("Bob", appears="yes")]}, "true or false"),
     ({"characters": [person("Bob", aliases="Bobby")]}, "aliases"), ({"characters": [person("Bob", mood="sad")]}, "unknown fields"),
     ({"characters": [person("the nurse")]}, "already known as Ann Lee"), ({"characters": [person("Zelda")]}, "up to this chapter"),
-    ({"characters": [person("Bob", aliases=["Zelda"])]}, "up to this chapter"),
+    ({"characters": [person("Bob", aliases=["Zelda"])]}, "up to this chapter"), ({"characters": [person("Bob Marsh")]}, "a part of it"),
+    ({"terms": [{"name": "Soho Marsh", "kind": "place", "text": "x"}]}, "a part of it"),
     ({"terms": [{"name": "Soho", "kind": "city", "text": "x"}]}, "must be one of"), ({"terms": [{"name": "Soho", "kind": "place", "text": "x" * 801}]}, "at most 800"),
     ({"characters": [person("Soho")], "terms": [{"name": "Soho", "kind": "place", "text": "x"}]}, "as a character and as a term"),
     ({"relations": [{"a": "Ann Lee", "kind": "knows", "b": "Carl", "text": ""}]}, "not a character known"),
@@ -42,6 +43,14 @@ def test_a_good_entry_has_no_problems():
 def test_every_rule(change, words):
     found = problems({**entry(2), **change})
     assert any(words in p for p in found), found
+
+
+def test_own_words_in_a_name_are_fine():
+    assert problems(entry(2, terms=[{"name": "Murder in Soho", "kind": "event", "text": "x"}])) == []
+    assert problems(entry(2, characters=[person("Invented")])) == []                      # nowhere in the book, this is not noticed
+    german = {"so_far": "Anna traf Bob.", "later": "Dann fand der Bote die Leiche am Hafen, und Anna Winter rief die Wache von Osten."}
+    assert problems(entry(2, terms=[{"name": "Bobs Hafen", "kind": "place", "text": "x"}]), **german) == []
+    assert "a part of it" in problems(entry(2, characters=[person("Anna Winter")]), **german)[0]
 
 
 def test_long_copies_are_refused():
@@ -111,18 +120,25 @@ def rebuild(app, folder, chapters):
     app.library.build_all()
 
 
-def test_a_new_epub_moves_entries_and_drops_changed_chapters(ready, folder, story):
+def test_a_new_epub_keeps_entries_only_up_to_the_first_change(ready, folder, story):
     for n in range(5):
         put(ready, n, summary=f"Summary {n}.")
     version = ready.knowledge.version("story")
-    new = [story[0], ("New", "<p>" + " ".join(chapter_sentences(9)) + "</p>"), story[1], ("Chapter 2", story[2][1] + "<p>More.</p>"), story[3], story[4]]
-    rebuild(ready, folder, new)
-    rows = ready.knowledge.document("story")["chapters"]
-    assert [(c["index"], c["summary"]) for c in rows] == [(0, "Summary 0."), (2, "Summary 1."), (4, "Summary 3."), (5, "Summary 4.")]
+    copyright = ("Copyright", "<p>" + "All rights reserved. " * 20 + "</p>")
+    rebuild(ready, folder, [copyright, *story])              # front matter moves the entries and changes nothing else
+    assert [(c["index"], c["summary"]) for c in ready.knowledge.document("story")["chapters"]] == [(n + 1, f"Summary {n}.") for n in range(5)]
     assert ready.knowledge.version("story") != version
-    put(ready, 1, summary="Inserted.")                       # must not remove the entry that moved from 1 to 2
-    assert ready.knowledge.done("story") == {0, 1, 2, 4, 5}
-    assert (ready.library.folder("story") / "knowledge.old.json").exists()
+    rebuild(ready, folder, [copyright, story[0], story[1], ("Chapter 2", story[2][1] + "<p>More.</p>"), story[3], story[4]])
+    assert ready.knowledge.done("story") == {1, 2}
+    put(ready, 3, summary="Again.")
+    assert ready.knowledge.done("story") == {1, 2, 3} and (ready.library.folder("story") / "knowledge.old.json").exists()
+
+
+def test_chapters_in_another_order_give_nothing_away(ready, folder, story):
+    put(ready, 0, summary="A.")
+    put(ready, 1, summary="B, which takes A for granted.")
+    rebuild(ready, folder, [story[1], story[0], *story[2:]])
+    assert ready.knowledge.entries("story") == []
 
 
 def test_version_changes_with_every_entry_and_is_empty_without(ready):

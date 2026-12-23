@@ -53,7 +53,7 @@ def ask(path, token="reader-token"):
 def main():
     folder = Path(tempfile.mkdtemp(prefix="lorecue-smoke-"))
     library, data, keys = folder / "library", folder / "data", folder / "keys"
-    for d in (library / "Harbour", data, keys):
+    for d in (library / "Harbour", data / "speech", keys):
         d.mkdir(parents=True)
     fakes.make_epub(library / "Harbour/harbour.epub", [(t, f"<h1>{t}</h1>" + "".join(f"<p>{s}</p>" for s in rows)) for t, rows in CHAPTERS], title="The Harbour")
     spoken = "\n\n".join(f"{t}.\n\n" + " ".join(rows) for t, rows in CHAPTERS)
@@ -99,6 +99,9 @@ def main():
         assert len(heard) >= 0.8 * len(times), "too few sentences have a time"
         assert heard == sorted(heard) and max(heard) > 0.8 * length, "the times are not plausible"
 
+        inside = compose("exec", "-T", "transcriber", "ls", "/data", capture_output=True).stdout.split()
+        assert set(inside) <= {"transcriber", "transcripts", "models"}, f"the transcriber sees more than it needs, {inside}"
+
         config = folder / "config"
         (config / "lorecue").mkdir(parents=True)
         (config / "lorecue/config.json").write_text(json.dumps({"server": f"http://127.0.0.1:{PORT}", "token": "smoke-import-token-0123456789"}))
@@ -114,6 +117,18 @@ def main():
                             "portrait": "Martha knows the harbour well and notices what is wrong."}], "terms": [], "relations": []}))
         print(plugin("save", "harbour", str(number)))
         assert ask("/v1/books/harbour/knowledge")["chapters"][0]["characters"][0]["name"] == "Martha"
+
+        # The steps for a backup from server/README.md, with the folders of this test
+        compose("stop")
+        archive = str(folder / "lorecue-backup.tar.gz")
+        run("tar", "--exclude=data/speech/models", "-czf", archive, "data", "keys", cwd=folder)
+        data.rename(folder / "lost-data")
+        keys.rename(folder / "lost-keys")
+        run("tar", "-xzf", archive, cwd=folder)
+        compose("up", "-d", "--force-recreate")
+        wait("the check is fine after the backup was put back", lambda: ask("/v1/books")["books"] and compose("exec", "-T", "server", "lorecue", "check", check=False).returncode == 0, 600)
+        assert ask("/v1/books/harbour/knowledge")["chapters"][0]["characters"][0]["name"] == "Martha"
+        assert next(b for b in ask("/v1/books")["books"] if b["key"] == "harbour")["timed"], "the transcript is gone"
         states = json.loads("[" + ",".join(compose("ps", "--format", "json", capture_output=True).stdout.strip().splitlines()) + "]")
         for s in states:
             print(s["Service"], s["State"], s.get("Health"))

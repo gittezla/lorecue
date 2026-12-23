@@ -6,8 +6,9 @@ import pytest
 from fakes import everything_sent, sse
 
 from lorecue import net
+from lorecue.ask import AskError
 from lorecue.prompts import ENTRY_SCHEMA
-from lorecue.providers import ProviderError, explain, openrouter_price, parse_json, valid_address
+from lorecue.providers import ProviderError, explain, most_tokens, openrouter_price, parse_json, valid_address
 
 STREAM = {"Content-Type": "text/event-stream"}
 
@@ -185,12 +186,63 @@ def test_no_sign_in_with_a_subscription_is_possible():
 
 
 def test_questions_need_a_user_and_count_the_daily_budget(client, app, ready, ai, http):
-    app.settings.update(provider="anthropic", askDailyUsd=0.02)
-    body = {"question": "Who?", "sentence": 5, "version": ready.library.ready("story")["version"]}
+    app.settings.update(provider="anthropic", askDailyUsd=0.06)
+    body = {"question": "Who?", "until": 5, "version": ready.library.ready("story")["version"]}
     status, answer = http("POST", "/v1/books/story/ask", body, token="reader-token")
     assert (status, answer) == (200, {"answer": "An answer.", "chapter": "Chapter 0"})
     assert app.asker.spent()["usd"] == pytest.approx((1000 * 4 + 200 * 5 + 3000 * 0.2 + 500 * 20) / 1e6)
-    assert http("POST", "/v1/books/story/ask", body, token="reader-token")[0] == 200
+    for _ in range(2):
+        assert http("POST", "/v1/books/story/ask", body, token="reader-token")[0] == 200
     status, answer = http("POST", "/v1/books/story/ask", body, token="reader-token")
-    assert (status, answer["error"]) == (429, "budget_reached") and len(ai.seen) == 2
+    assert (status, answer["error"]) == (429, "budget_reached") and len(ai.seen) == 3
+    assert all(n * 0.0156 + b["max_tokens"] * 20 / 1e6 <= 0.06 for n, b in enumerate(ai.seen))
     assert "Question\nWho?" in everything_sent(ai.seen[-1])
+
+
+@pytest.fixture
+def asker(app, ready, ai):
+    app.settings.set_key("anthropic_api_key", "k")
+    app.settings.update(provider="anthropic")
+    return app.asker
+
+
+def test_two_questions_cannot_use_the_same_rest(asker, app, ai):
+    app.settings.update(askDailyUsd=0.06)
+    gate, results = threading.Event(), []
+
+    def reply(body):
+        gate.wait(10)
+        return "An answer."
+    ai.reply, ai.usage = reply, (0, 0, 0, 2000)
+
+    def ask():
+        try:
+            results.append(asker.ask("story", "Who?", 5, [])[0])
+        except AskError as error:
+            results.append(error.code)
+    both = [threading.Thread(target=ask) for _ in range(2)]
+    for thread in both:
+        thread.start()
+    while not results:                                       # one of them is refused while the other one is still waiting
+        time.sleep(0.01)
+    assert results == ["budget_reached"]
+    gate.set()
+    for thread in both:
+        thread.join()
+    assert sorted(results) == ["An answer.", "budget_reached"] and len(ai.seen) == 1 and asker.spent()["usd"] == pytest.approx(0.04)
+
+
+def test_a_question_that_breaks_off_is_not_free(asker, ai):
+    ai.reply = lambda body: (200, {"Content-Type": "text/event-stream"}, sse())
+    with pytest.raises(AskError):
+        asker.ask("story", "Who?", 5, [])
+    assert asker.spent()["usd"] > ai.seen[0]["max_tokens"] * 20 / 1e6
+    before = asker.spent()
+    ai.reply = lambda body: (400, {}, {"error": {"message": "no"}})                 # refused, so nothing has to be paid
+    with pytest.raises(AskError):
+        asker.ask("story", "Who?", 5, [])
+    assert asker.spent() == before
+
+
+def test_dense_texts_get_a_higher_estimate():
+    assert most_tokens("word " * 300) >= 1000 and most_tokens("\u6f22" * 1000) >= 3000

@@ -14,6 +14,7 @@ from .absapi import AbsDenied, AbsError
 from .store import dump, now_iso, read_json, say, write_gz, write_json
 from .words import fold, words
 
+SPEECH = "speech"
 BUILD = 1                      # raise it to build all texts again after a change in the parser
 ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
 LONG_CHAPTER, PART = 150_000, 60_000      # characters. Longer chapters are cut into parts of about PART
@@ -110,7 +111,8 @@ class Folders:
 
     Audiobookshelf sees the library under another path than this service. The end of the path is the same on both sides, so
     the file is searched below every mounted folder by the longest ending that exists. The ending always contains the folder
-    of the book itself, and the size has to fit, so that a file of the same name in another folder is not taken.
+    of the book itself, and the size has to fit, so that a file of the same name in another folder is not taken. Links that
+    lead out of the mounted folders are not followed, and if two different files fit equally well, none is taken.
     """
 
     def __init__(self, root):
@@ -124,21 +126,32 @@ class Folders:
         return [self.root, *inside]
 
     def locate(self, path, item_path, item_rel, size=0):
+        """The path of the file, empty if there is none or no certain one."""
+        found = self.candidates(path, item_path, item_rel, size)
+        return found[0] if len(found) == 1 else ""
+
+    def candidates(self, path, item_path, item_rel, size=0):
+        """Different files that fit equally well. The same folder may be mounted twice, which does not count."""
         parts = [p for p in (path or "").replace("\\", "/").split("/") if p]
         if not parts or ".." in parts:
-            return ""
+            return []
+        inside = os.path.realpath(self.root) + os.sep
         item = [p for p in (item_path or "").replace("\\", "/").split("/") if p]
         rel = [p for p in (item_rel or "").replace("\\", "/").split("/") if p]
         before = len(item) - len(rel) if rel and item[-len(rel):] == rel else max(0, len(parts) - 2)
         for skip in range(0, min(before, len(parts) - 1) + 1):
+            found = {}
             for place in self.places():
                 candidate = place.joinpath(*parts[skip:])
                 try:
-                    if candidate.is_file() and (not size or candidate.stat().st_size == size):
-                        return str(candidate)
+                    stat = candidate.stat()
+                    if candidate.is_file() and (not size or stat.st_size == size) and os.path.realpath(candidate).startswith(inside):
+                        found.setdefault((stat.st_dev, stat.st_ino), str(candidate))
                 except OSError:
                     continue
-        return ""
+            if found:
+                return list(found.values())
+        return []
 
 
 def read_item(raw, folders):
@@ -149,13 +162,14 @@ def read_item(raw, folders):
            "author": data.get("authorName") or "", "language": data.get("language") or "",
            "duration": float(media.get("duration") or 0), "updated": raw.get("updatedAt") or 0,
            "audio": [], "epub": "", "note": ""}
-    tracks = media.get("tracks") or []
-    for t in tracks:
-        about = t.get("metadata") or {}
-        found = folders.locate(about.get("path"), path, rel, about.get("size") or 0)
-        out["audio"].append({"path": found, "start": float(t.get("startOffset") or 0), "duration": float(t.get("duration") or 0)})
-    if any(not t["path"] for t in out["audio"]):
-        out["note"] = "The audio files are not in the mounted folder."
+
+    def find(about, what):
+        found = folders.candidates(about.get("path"), path, rel, about.get("size") or 0)
+        if len(found) != 1:
+            out["note"] = f"The {what} not in the mounted folder." if not found else f"Two different files fit equally well, so the {what} left out."
+        return found[0] if len(found) == 1 else ""
+    for t in media.get("tracks") or []:
+        out["audio"].append({"path": find(t.get("metadata") or {}, "audio files are"), "start": float(t.get("startOffset") or 0), "duration": float(t.get("duration") or 0)})
     book = (media.get("ebookFile") or {}).get("metadata") or {}
     candidates = [book] if (book.get("ext") or "").lower() == ".epub" else []
     if not candidates:
@@ -163,9 +177,7 @@ def read_item(raw, folders):
         epubs = [f for f in files if (f.get("ext") or "").lower() == ".epub"]
         candidates = epubs if len(epubs) == 1 else []
     if candidates:
-        out["epub"] = folders.locate(candidates[0].get("path"), path, rel, candidates[0].get("size") or 0)
-        if not out["epub"]:
-            out["note"] = "The EPUB file is not in the mounted folder."
+        out["epub"] = find(candidates[0], "EPUB file is")
     elif book:
         out["note"] = f"The e-book is a {(book.get('ext') or 'file').lstrip('.').upper()}, only EPUB can be read."
     return out
@@ -193,20 +205,35 @@ def split_long(paragraphs, chapters):
 
 
 def outline(paragraphs, chapters):
-    """[{"title", "from", "until", "characters", "skip", "hash"}] of the chapters, counted in sentences."""
+    """[{"title", "from", "until", "characters", "skip", "hash", "past"}] of the chapters, counted in sentences.
+
+    skip says why a part is probably not worth an entry and is empty for the story itself. A short chapter alone is no reason,
+    some are only a sentence long. hash belongs to the text of the chapter and past to everything of the story before it.
+    """
     first, n = [], 0
     for p in paragraphs:
         first.append(n)
         n += len(p["sentences"])
     first.append(n)
-    out = []
+    out, past = [], ""
     for i, c in enumerate(chapters):
         end = chapters[i + 1]["paragraph"] if i + 1 < len(chapters) else len(paragraphs)
         text = chapter_text(paragraphs[c["paragraph"]:end])
-        front = i == 0 and c["title"] == "Beginning" and len(text) < 3000
+        if not text:
+            skip = "no text"
+        elif SKIP.fullmatch(fold(c["title"]).strip()):
+            skip = "front or back matter"
+        elif all(p["heading"] or not p["sentences"] for p in paragraphs[c["paragraph"]:end]):
+            skip = "only a heading"
+        elif i == 0 and c["title"] == "Beginning" and len(text) < 3000:
+            skip = "text in front of the first chapter"
+        else:
+            skip = ""
+        own = hashlib.sha256(text.encode()).hexdigest()[:16]
         out.append({"title": c["title"], "from": first[c["paragraph"]], "until": first[end], "characters": len(text),
-                    "skip": bool(front or len(text) < 200 or SKIP.fullmatch(fold(c["title"]).strip())),
-                    "hash": hashlib.sha256(text.encode()).hexdigest()[:16]})
+                    "skip": skip, "hash": own, "past": past})
+        if not skip:
+            past = hashlib.sha256((past + own).encode()).hexdigest()[:16]
     return out
 
 
@@ -239,20 +266,11 @@ class Book:
         c = self.chapters[index]
         return self.between(c["from"], c["until"])
 
-    def sentence_at(self, second):
-        """The sentence spoken at this second, -1 before the first one."""
-        found = -1
-        for i, t in enumerate(self.times):
-            if t > second:
-                break
-            if t >= 0:
-                found = i
-        return found
-
 
 class Library:
     def __init__(self, data, root, settings, client, scan_minutes=15):
         self.data, self.folders, self.settings, self.abs = Path(data), Folders(root), settings, client
+        self.speech = self.data / SPEECH                    # the only part of the data folder the transcriber can see
         self.scan_seconds = max(1, scan_minutes) * 60
         self.lock = threading.RLock()
         self.wake, self.stopping = threading.Event(), threading.Event()
@@ -410,7 +428,7 @@ class Library:
     # -- transcripts
 
     def transcript_file(self, key):
-        return self.data / "transcripts" / f"{key}.jsonl"
+        return self.speech / "transcripts" / f"{key}.jsonl"
 
     def tracks(self, b):
         return [[t["path"], t["start"], t["duration"]] for t in b["audio"]]
@@ -452,14 +470,14 @@ class Library:
                                  "tracks": self.tracks(b), "since": (choice.get(key) or {}).get("since") or 9e12})
             jobs.sort(key=lambda j: (j["since"], j["title"].casefold()))
             value = {"paused": self.settings.get("transcriptionPaused"), "jobs": jobs}
-            path = self.data / "transcriber" / "jobs.json"
+            path = self.speech / "transcriber" / "jobs.json"
             if value != read_json(path):
                 write_json(path, value)
             return {j["id"] for j in jobs}
 
     def transcriber(self):
         """The last status of the transcriber, with "alive" telling whether it is recent."""
-        status = read_json(self.data / "transcriber" / "status.json", {}) or {}
+        status = read_json(self.speech / "transcriber" / "status.json", {}) or {}
         status["alive"] = time.time() - (status.get("time") or 0) < 180
         return status
 
@@ -469,7 +487,7 @@ class Library:
         stat = os.stat(b["epub"])
         complete, _ = self.transcript(key, b) if b["audio"] else (False, 0)
         spoken = [self.tracks(b), self.generation(key)] if complete else None
-        return [BUILD, b["epub"], stat.st_size, int(stat.st_mtime), spoken, b["title"], b["author"], b["duration"]]
+        return [BUILD, b["epub"], stat.st_size, stat.st_mtime_ns, spoken, b["title"], b["author"], b["duration"]]
 
     def build_all(self, only=None):
         changed = False

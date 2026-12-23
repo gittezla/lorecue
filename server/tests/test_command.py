@@ -23,10 +23,10 @@ def lorecue(app, *args, port=1, **more):
 
 
 def model_and_transcriber(app):
-    (app.data / "models/base").mkdir(parents=True)
-    (app.data / "models/base/complete").write_text("x")
-    (app.data / "transcriber").mkdir(exist_ok=True)
-    (app.data / "transcriber/status.json").write_text(json.dumps({"time": time.time(), "state": "idle"}))
+    (app.data / "speech/models/base").mkdir(parents=True)
+    (app.data / "speech/models/base/complete").write_text("x")
+    (app.data / "speech/transcriber").mkdir(exist_ok=True)
+    (app.data / "speech/transcriber/status.json").write_text(json.dumps({"time": time.time(), "state": "idle"}))
 
 
 def test_check_when_everything_is_fine(ready):

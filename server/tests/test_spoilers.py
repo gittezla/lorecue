@@ -6,7 +6,7 @@ import re
 import pytest
 from fakes import entry, everything_sent, person
 
-from lorecue.ask import finished, passages
+from lorecue.ask import AskError, chapter_at, finished, passages
 
 MARK = re.compile(r"Mark(\d\d)x(\d\d\d)|lamp(\d+)|Secret(\d)|Chapter (\d)")
 
@@ -47,21 +47,36 @@ QUESTIONS = ["Who walked past house seven?", "What about lamp and coins near riv
 def test_ask_sends_nothing_behind_the_position(asking, ai, known):
     know(asking, known)
     r = random.Random(7)
-    places = [0, 1, 39, 40, 41, 42, 81, 82, 203, 204] + [r.randrange(205) for _ in range(40)]
-    for sentence in places:
-        asking.asker.ask("story", r.choice(QUESTIONS) or "Who?", sentence, [])
+    places = [1, 2, 39, 40, 41, 42, 81, 82, 83, 204, 205] + [r.randrange(1, 206) for _ in range(40)]
+    for until in places:
+        asking.asker.ask("story", r.choice(QUESTIONS) or "Who?", until, [])
         sent = everything_sent(ai.seen[-1]).split("Question\n")[0]
-        assert highest(sent) <= sentence
-        assert f"Mark{(sentence - 1) // 41:02d}" in sent or sentence % 41 == 0      # and what was just read is there
+        assert highest(sent) == until - 1                    # the last sentence that is known is there, the next one is not
+
+
+def test_nothing_is_sent_before_the_first_sentence_is_read(asking, ai):
+    with pytest.raises(AskError, match="very beginning"):
+        asking.asker.ask("story", "Who?", 0, [])
+    assert ai.seen == []
+
+
+def test_the_next_chapter_has_no_name_before_it_starts(asking, ai):
+    book = asking.library.load("story")
+    assert [chapter_at(book, n)["title"] for n in (1, 41, 42, 82, 83, 205)] == ["Chapter 0", "Chapter 0", "Chapter 1", "Chapter 1", "Chapter 2", "Chapter 4"]
+    assert asking.asker.ask("story", "Who?", 41, [])[1] == "Chapter 0" and "Chapter 1" not in everything_sent(ai.seen[-1])
 
 
 def test_ask_uses_knowledge_only_of_finished_chapters(asking, ai):
     know(asking)
-    asking.asker.ask("story", "Who?", 82, [])                 # first sentence of the third chapter
+    asking.asker.ask("story", "Who?", 82, [])                 # two chapters are finished
     sent = everything_sent(ai.seen[-1])
     assert "Secret0" in sent and "Secret1" in sent and "Secret2" not in sent
-    asking.asker.ask("story", "Who?", 81, [])                 # last sentence of the second chapter, not passed yet
+    asking.asker.ask("story", "Who?", 81, [])                 # the last sentence of the second chapter is still to come
     assert "Secret1" not in everything_sent(ai.seen[-1])
+    asking.asker.ask("story", "Who?", 204, [])
+    assert "Secret4" not in everything_sent(ai.seen[-1])
+    asking.asker.ask("story", "Who?", 205, [])
+    assert "Secret4" in everything_sent(ai.seen[-1])
 
 
 def test_passages_for_random_questions(ready):
@@ -74,10 +89,10 @@ def test_passages_for_random_questions(ready):
 
 def test_finished_chapters():
     rows = [{"until": 10}, {"until": 20}]
-    assert finished(rows, 9, 20) == []
-    assert finished(rows, 10, 20) == rows[:1]
-    assert finished(rows, 18, 20) == rows[:1]
-    assert finished(rows, 19, 20) == rows
+    assert finished(rows, 9) == []
+    assert finished(rows, 10) == rows[:1]
+    assert finished(rows, 19) == rows[:1]
+    assert finished(rows, 20) == rows
 
 
 def test_reading_never_shows_a_later_chapter(asking, ai):
@@ -108,25 +123,11 @@ def test_state_before_a_chapter(ready):
         assert highest(state) < n * 41
 
 
-def test_position_by_time(asking, ai, http, abs_server):
-    from conftest import chapter_sentences, transcribe
-
-    from lorecue.words import words
-    asking.library.set_transcribe("story", True)
-    spoken = [w for n in range(5) for s in [f"Chapter {n}"] + chapter_sentences(n) for w in words(s)]
-    transcribe(asking, "story", [(w, i * 0.05) for i, w in enumerate(spoken)])
-    asking.library.build_all()
-    book = asking.library.load("story")
-    for sentence in (3, 50, 120):
-        status, _ = http("POST", "/v1/books/story/ask", {"question": "Who?", "time": book.times[sentence] + 0.01, "version": book.text["version"]},
-                         token="reader-token")
-        assert status == 200 and highest(everything_sent(ai.seen[-1])) == sentence
-
-
 def test_later_answers_do_not_come_back_through_the_history(asking, ai, http):
     version = asking.library.ready("story")["version"]
-    body = {"question": "Who?", "sentence": 50, "version": version,
-            "history": [{"question": "early?", "answer": "early!", "sentence": 20}, {"question": "late?", "answer": "late!", "sentence": 90}]}
+    body = {"question": "Who?", "until": 50, "version": version,
+            "history": [{"question": "early?", "answer": "early!", "until": 20}, {"question": "late?", "answer": "late!", "until": 51},
+                        {"question": "some time?", "answer": "unknown!"}]}
     assert http("POST", "/v1/books/story/ask", body, token="reader-token")[0] == 200
     sent = everything_sent(ai.seen[-1])
-    assert "early!" in sent and "late!" not in sent
+    assert "early!" in sent and "late!" not in sent and "unknown!" not in sent

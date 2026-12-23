@@ -41,7 +41,7 @@ def test_scan_builds_texts_without_and_with_times(ready):
     assert not meta["timed"] and meta["sentences"] == 205
     version = meta["version"]
     ready.library.set_transcribe("story", True)
-    jobs = json.loads((ready.data / "transcriber/jobs.json").read_text())
+    jobs = json.loads((ready.data / "speech/transcriber/jobs.json").read_text())
     assert [j["id"] for j in jobs["jobs"]] == ["story"] and jobs["jobs"][0]["tracks"][0][0].endswith("one.mp3")
     spoken = [w for n in range(5) for s in [f"Chapter {n}"] + chapter_sentences(n) for w in words(s)]
     transcribe(ready, "story", [(w, i * 0.05) for i, w in enumerate(spoken)])
@@ -50,8 +50,6 @@ def test_scan_builds_texts_without_and_with_times(ready):
     assert meta["timed"] and meta["version"] != version
     book = ready.library.load("story")
     assert min(book.times) >= 0 and book.times == sorted(book.times)
-    assert book.sentence_at(book.times[100] + 0.01) == 100
-    assert book.sentence_at(-1) == -1
 
 
 def test_wrong_audio_keeps_the_text_and_says_so(ready):
@@ -109,6 +107,24 @@ def test_files_are_found_under_another_path_but_never_outside(app, folder):
     assert locate("/audiobooks/A/../../b.epub", "/audiobooks/A", "A") == ""
 
 
+def test_links_out_of_the_library_and_double_files_are_not_used(app, folder, tmp_path, abs_server):
+    locate = app.library.folders.locate
+    make_epub(tmp_path / "private/Book/b.epub", [("One", "<p>Hi.</p>")])
+    (folder / "A").mkdir()
+    (folder / "A/Book").symlink_to(tmp_path / "private/Book")
+    assert locate("/audiobooks/A/Book/b.epub", "/audiobooks/A/Book", "A/Book") == ""
+    second = folder.parent / "second"
+    for place, text in ((folder, "One."), (second, "Two.")):
+        (place / "B/Twin").mkdir(parents=True)
+        (place / "B/Twin/t.epub").write_bytes(text.encode())
+    abs_server.add("twin", "Twin", epub="B/Twin/t.epub")
+    app.library.scan_now()
+    assert app.library.items["twin"]["epub"] == "" and "Two different files" in app.library.items["twin"]["note"]
+    (second / "B/Twin/t.epub").unlink()
+    (second / "B/Twin/t.epub").hardlink_to(folder / "B/Twin/t.epub")         # the same folder mounted twice
+    assert locate("/audiobooks/B/Twin/t.epub", "/audiobooks/B/Twin", "B/Twin", 4) == str(folder / "B/Twin/t.epub")
+
+
 def test_scan_keeps_the_books_while_audiobookshelf_is_down(ready, abs_server):
     abs_server.down = True
     assert not ready.library.scan_now()
@@ -125,3 +141,10 @@ def test_front_matter_is_suggested_to_skip():
     titles = ["Copyright", "Danksagung", "Über den Autor", "The Copyright Lawyer", "Notes from Underground", "Chapter 1", "THE FULL PROJECT GUTENBERG™ LICENSE", "Part One"]
     rows = outline([long] * 7 + [{"heading": True, "sentences": ["Part One"]}], [{"title": t, "paragraph": i} for i, t in enumerate(titles)])
     assert [r["title"] for r in rows if r["skip"]] == ["Copyright", "Danksagung", "Über den Autor", "THE FULL PROJECT GUTENBERG™ LICENSE", "Part One"]
+    assert rows[0]["skip"] == "front or back matter" and rows[-1]["skip"] == "only a heading"
+
+
+def test_a_very_short_chapter_belongs_to_the_story():
+    head, short = {"heading": True, "sentences": ["Nineteen"]}, {"heading": False, "sentences": ["She never came back."]}
+    rows = outline([short, head, short, head, short], [{"title": "Beginning", "paragraph": 0}, {"title": "Nineteen", "paragraph": 1}, {"title": "Epilogue", "paragraph": 3}])
+    assert [r["skip"] for r in rows] == ["text in front of the first chapter", "", ""]

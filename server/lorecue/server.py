@@ -14,10 +14,10 @@ from pathlib import Path
 from . import API, VERSION, epub
 from .absapi import Abs, AbsDenied, AbsError, is_admin
 from .ask import QUESTION, AskError, Asker
-from .auth import SESSION, Auth, Unavailable
+from .auth import ADMIN_FOR, GOOD_FOR, SESSION, Auth, Unavailable
 from .backup import Backup
 from .knowledge import Knowledge, Rejected
-from .library import Library
+from .library import SPEECH, Library
 from .providers import EFFORTS, KEY_OF, NAMES, SUGGESTED, Client, Prices, ProviderError, valid_address
 from .reader import JobError, Reader
 from .store import Settings, dump, say
@@ -47,7 +47,9 @@ class App:
     def __init__(self, data, library_root, abs_url, key_folder="/keys", scan_minutes=15, provider_urls=None):
         self.data = Path(data)
         self.settings = Settings(self.data, key_folder)
-        self.settings.ensure_import_token()
+        self.settings.ensure_tokens()
+        for name in ("transcriber", "transcripts", "models"):
+            (self.data / SPEECH / name).mkdir(parents=True, exist_ok=True)
         self.abs = Abs(abs_url)
         self.library = Library(self.data, library_root, self.settings, self.abs, scan_minutes)
         self.knowledge = Knowledge(self.library, self.settings)
@@ -75,10 +77,11 @@ class App:
         for key, b in self.library.books().items():
             meta = self.library.meta(key) or {}
             ready = bool(meta.get("version"))
-            chapters = [c for c in meta.get("chapters") or [] if not c["skip"]]
+            parts, done = meta.get("chapters") or [], self.knowledge.done(key) if self.knowledge.version(key) else set()
+            chapters = [i for i, c in enumerate(parts) if not c["skip"] or i in done]
             row = {"key": key, "title": b["title"], "author": b["author"], "ready": ready, "problem": meta.get("problem") or "",
                    "audio": bool(b["audio"]), "timed": bool(meta.get("timed")), "transcript": "none", "progress": 0,
-                   "chapters": len(chapters), "known": len(self.knowledge.done(key)) if self.knowledge.version(key) else 0,
+                   "chapters": len(chapters), "known": len(done), "leftOut": len([i for i, c in enumerate(parts) if c["skip"] and c["characters"] and i not in done]),
                    "paired": self.library.pairs.get(key) or "", "manual": key in self.settings.get("pairs")}
             if b["audio"]:
                 complete, end = self.library.transcript(key, b)
@@ -283,19 +286,30 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- who is calling
 
-    def user(self):
+    def user(self, longest=GOOD_FOR):
         kind, _, token = (self.headers.get("Authorization") or "").partition(" ")
-        found = self.app.auth.user(token.strip()) if kind.lower() == "bearer" else None
+        found = self.app.auth.user(token.strip(), longest) if kind.lower() == "bearer" else None
         if not found:
             raise Fail("unauthorized", "The sign-in is not valid or has expired.")
         return found
 
     def writer(self):
-        """An admin or the holder of the import token."""
-        found = self.user()
+        """An admin or the holder of the import token. For reading texts and writing knowledge."""
+        found = self.user(ADMIN_FOR)
         if not (found.admin or found.importer):
             raise Fail("forbidden", "This needs an Audiobookshelf admin or the import token.")
         return found
+
+    def owner(self):
+        """An admin, asked just now. For everything that costs money."""
+        if not self.user(0).admin:
+            raise Fail("forbidden", "This needs an Audiobookshelf admin.")
+
+    def operator(self):
+        """The command line inside the container, or an admin."""
+        found = self.user(ADMIN_FOR)
+        if not (found.admin or found.command):
+            raise Fail("forbidden", "This needs an Audiobookshelf admin.")
 
     def book(self, key, user):
         """meta of a book the user may see. A hidden book looks like one that does not exist."""
@@ -315,8 +329,15 @@ class Handler(BaseHTTPRequestHandler):
     def no_icon(self):
         self.send(200, "image/svg+xml", b'<svg xmlns="http://www.w3.org/2000/svg"/>')
 
+    def reader(self):
+        """Somebody who signs in with Audiobookshelf, or the import token. The command line does not need any texts."""
+        found = self.user()
+        if found.command:
+            raise Fail("forbidden", "This needs the sign-in of a user.")
+        return found
+
     def books(self):
-        user, app, out = self.user(), self.app, []
+        user, app, out = self.reader(), self.app, []
         for key, b in app.library.books().items():
             meta = app.library.ready(key)
             if meta and app.auth.may_see(user, b["needs"]):
@@ -327,7 +348,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"books": out, "features": {"ask": app.asker.available()}})
 
     def text(self, key):
-        self.book(key, self.user())
+        self.book(key, self.reader())
         packed = self.app.library.text_file(key).read_bytes()
         headers = [("Vary", "Accept-Encoding")]
         if self.accepts_gzip():
@@ -336,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, "application/json; charset=utf-8", gzip.decompress(packed), headers)
 
     def image(self, key, number):
-        meta = self.book(key, self.user())
+        meta = self.book(key, self.reader())
         names = meta["images"]
         found = epub.read_image(meta["epub"], names[int(number)]) if int(number) < len(names) else None
         if not found:
@@ -344,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, *found, [("Cache-Control", "private, max-age=86400")])
 
     def get_knowledge(self, key):
-        self.book(key, self.user())
+        self.book(key, self.reader())
         document = self.app.knowledge.document(key)
         if not document:
             raise Fail("not_found", "There is no knowledge about this book yet.")
@@ -352,7 +373,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def ask(self, key):
         user = self.user()
-        if user.importer:
+        if not user.id:
             raise Fail("forbidden", "Questions need the sign-in of a user.")
         meta, body = self.book(key, user), self.json_body()
         if body.get("version") != meta["version"]:
@@ -360,35 +381,31 @@ class Handler(BaseHTTPRequestHandler):
         question = body.get("question")
         if not isinstance(question, str) or not question.strip() or len(question) > QUESTION:
             raise Fail("bad_request", f"question must be a text with at most {QUESTION} characters.")
-        sentence, second = body.get("sentence"), body.get("time")
-        if isinstance(sentence, int) and not isinstance(sentence, bool) and sentence >= 0:
-            pass
-        elif sentence is None and isinstance(second, (int, float)) and not isinstance(second, bool) and second >= 0:
-            if not meta["timed"]:
-                raise Fail("bad_request", "This book has no audio times, please send a sentence.")
-            sentence = max(0, self.app.library.load(key).sentence_at(second))
-        else:
-            raise Fail("bad_request", "The position is missing, send sentence or time.")
+        until = body.get("until")
+        if not isinstance(until, int) or isinstance(until, bool) or until < 0:
+            raise Fail("bad_request", "until must be the number of sentences the reader knows.")
         history = body.get("history") or []
         if not isinstance(history, list) or any(not isinstance(h, dict) or not isinstance(h.get("question"), str)
                                                 or not isinstance(h.get("answer"), str) for h in history):
             raise Fail("bad_request", "history must be a list of question and answer.")
-        # An answer that was given further on in the book may contain what is still to come
+        # An answer that was given further on in the book may contain what is still to come, and one without a position may as well
         history = [h for h in history if h["question"].strip() and h["answer"].strip()
-                   and not (isinstance(h.get("sentence"), int) and h["sentence"] > sentence)]
-        answer, chapter = self.app.asker.ask(key, question.strip(), sentence, history)
+                   and isinstance(h.get("until"), int) and h["until"] <= until]
+        answer, chapter = self.app.asker.ask(key, question.strip(), until, history)
         self.reply({"answer": answer, "chapter": chapter})
 
     def get_backup(self):
         user = self.user()
-        found = None if user.importer else self.app.backup.latest(user.id)
+        if not user.id:
+            raise Fail("forbidden", "A backup needs the sign-in of a user.")
+        found = self.app.backup.latest(user.id)
         if not found:
             raise Fail("not_found", "There is no backup yet.")
         self.reply(found)
 
     def post_backup(self):
         user, body = self.user(), self.json_body()
-        if user.importer:
+        if not user.id:
             raise Fail("forbidden", "A backup needs the sign-in of a user.")
         if not isinstance(body.get("device"), str) or len(body["device"]) > 200 or "data" not in body:
             raise Fail("bad_request", "The backup needs device and data.")
@@ -408,7 +425,7 @@ class Handler(BaseHTTPRequestHandler):
         done = self.app.knowledge.done(key)
         self.reply({"version": meta["version"], "chapters": [
             {"index": i, "title": c["title"], "from": c["from"], "until": c["until"], "characters": c["characters"], "done": i in done,
-             "skip": c["skip"]} for i, c in enumerate(meta["chapters"])]})
+             "skip": bool(c["skip"]), "reason": c["skip"]} for i, c in enumerate(meta["chapters"])]})
 
     def chapter(self, key, number):
         meta = self.book(key, self.writer())
@@ -425,7 +442,10 @@ class Handler(BaseHTTPRequestHandler):
     def put_knowledge(self, key, number):
         meta, body = self.book(key, self.writer()), self.json_body()
         i = self.index(meta, number)
-        if body.pop("version", meta["version"]) != meta["version"]:
+        version = body.pop("version", None)
+        if not isinstance(version, str) or not version:
+            raise Fail("bad_request", "version is missing. Send the version of the text the entry was written for.")
+        if version != meta["version"]:
             raise Fail("stale", "The text of this book has changed. Please load the chapter again.")
         model, language = body.pop("model", ""), body.pop("language", "")
         if not isinstance(model, str) or len(model) > 200 or not isinstance(language, str) or not re.fullmatch(r"([a-z]{2,3})?", language):
@@ -437,35 +457,38 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"saved": True, "index": i, "knowledgeVersion": self.app.knowledge.version(key)})
 
     def jobs(self):
-        self.writer()
+        self.owner()
         self.reply({"jobs": self.app.reader.list()})
 
     def post_job(self):
-        self.writer()
+        self.owner()
         self.start_job(self.json_body())
 
     def start_job(self, body):
         key = body.get("key")
         if not isinstance(key, str) or not self.app.library.ready(key):
             raise Fail("not_found", "This book does not exist or has no EPUB.")
-        self.reply(self.app.reader.start(key, body.get("budget"), body.get("budgetTokens")))
+        include = body.get("include") or []
+        if not isinstance(include, list) or any(not isinstance(i, int) or isinstance(i, bool) for i in include):
+            raise Fail("bad_request", "include must be a list of chapter numbers.")
+        self.reply(self.app.reader.start(key, body.get("budget"), body.get("budgetTokens"), include))
 
     def delete_job(self, job):
-        self.writer()
+        self.owner()
         self.reply(self.app.reader.stop(job))
 
     def estimate(self):
-        self.writer()
+        self.owner()
         self.reply(self.app.reader.estimate(self.query.get("key") or ""))
 
     # -- additions for the command line, not part of the contract with the app
 
     def status(self):
-        self.writer()
+        self.operator()
         self.reply({"books": self.app.book_rows(), "scan": self.app.library.scan})
 
     def put_transcript(self, key):
-        self.writer()
+        self.operator()
         self.transcribe(key, self.json_body())
 
     def transcribe(self, key, body):
@@ -496,9 +519,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Lorecue") != "setup" or self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
             raise Fail("forbidden", "This call is only possible from the setup page.")
 
-    def admin(self):
+    def admin(self, longest=ADMIN_FOR):
         self.same_site()
-        if not self.app.auth.session(self.cookie()):
+        if not self.app.auth.session(self.cookie(), longest):
             raise Fail("unauthorized", "Please sign in again.")
 
     def session_cookie(self, value, age):
@@ -513,9 +536,11 @@ class Handler(BaseHTTPRequestHandler):
         name, password, key = body.get("username"), body.get("password"), body.get("key")
         try:
             if isinstance(key, str) and key.strip():
-                user = self.app.abs.me(key.strip())
+                token = key.strip()
+                user = self.app.abs.me(token)
             elif isinstance(name, str) and name and isinstance(password, str):
                 user = self.app.abs.login(name, password)
+                token = str(user.get("accessToken") or user.get("token") or "")
             else:
                 raise Fail("bad_request", "Please enter name and password.")
         except AbsDenied as error:
@@ -526,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
         if not is_admin(user):
             auth.failed(address)
             raise Fail("forbidden", "This Audiobookshelf account is not an admin.")
-        self.reply({"signedIn": True}, headers=self.session_cookie(auth.open_session(), SESSION))
+        self.reply({"signedIn": True}, headers=self.session_cookie(auth.open_session(token), SESSION))
 
     def sign_out(self):
         self.same_site()
@@ -534,7 +559,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"signedIn": False}, headers=self.session_cookie("", 0))
 
     def setup_get(self, what):
-        self.admin()
+        self.admin(ADMIN_FOR if what in ("state", "estimate") else 0)
         app = self.app
         if what == "state":
             self.reply(app.state())
@@ -552,7 +577,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Fail("provider_error", str(error)) from None
 
     def setup_post(self, what):
-        self.admin()
+        self.admin(0)
         app, body = self.app, self.json_body()
         key = body.get("key") if isinstance(body.get("key"), str) else ""
         if what == "settings":

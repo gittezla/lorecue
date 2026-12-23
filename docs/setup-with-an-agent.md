@@ -54,10 +54,17 @@ git clone https://github.com/gittezla/lorecue.git
 cd lorecue/server
 ```
 
-Create the settings file from `env.example`, the first command under Setup in [server/README.md](../server/README.md#setup)
-does it. Fill in `AUDIOBOOKSHELF_URL`, `LIBRARY_DIR`, `PUID` and `PGID`. The user behind the two numbers has to be able to
+Copy `env.example` to the settings file. Setup in [server/README.md](../server/README.md#setup) shows the command. You are
+in the folder `server` already, so leave out the `cd` there. Fill in `AUDIOBOOKSHELF_URL`, `LIBRARY_DIR`, `PUID` and `PGID`. The user behind the two numbers has to be able to
 read the library and to write into `data`. This file contains no keys, and none belong in it. If port 8674 is taken, set
-`PORT`. All other settings are explained in the same document. Leave them alone unless there is a reason.
+`PORT` and use that number wherever this page says `<port>`. Otherwise `<port>` is 8674. All other settings are explained in
+the same document. Leave them alone unless there is a reason.
+
+Check that the two numbers in this output are `PUID` and `PGID`. If they are not, the containers cannot write.
+
+```bash
+ls -ldn data data/speech
+```
 
 ### 3. Start it
 
@@ -72,10 +79,14 @@ with exit code 0 if everything is fine. At this point it still reports that the 
 
 ### 4. Let the user connect Audiobookshelf
 
-Ask the user to do these three things and to tell you when they are done.
+Tell the user first that the page uses plain HTTP, so it is meant for a home network they trust, and that the machine must
+not be reachable from the internet on this port. If it is, stop here and point them to
+[Access from outside](../server/README.md#access-from-outside).
+
+Then ask them to do these three things and to tell you when they are done.
 
 1. Create an API key in Audiobookshelf under Settings, API Keys, for a user who can see all libraries they want to use.
-2. Open `http://<address of this machine>:8674/setup` and sign in with an Audiobookshelf admin account.
+2. Open `http://<address of this machine>:<port>/setup` and sign in with an Audiobookshelf admin account.
 3. Enter the key under Connection.
 
 Then run the check again until it says that everything is fine. The table in
@@ -120,6 +131,8 @@ cp -r lorecue/plugin/skills/read-book ~/.agents/skills/
 
 Any other agent can follow `plugin/skills/read-book/SKILL.md` directly.
 
+Run the script with `--help` once to see that it is in the right place.
+
 The skill has to be connected to the server once. The user runs this in their own terminal, because it asks for the import
 token from the setup page. The path depends on where the skill is, and the skill prints the right one when it is not
 connected yet.
@@ -135,17 +148,20 @@ From then on "read Dr. Jekyll and Mr. Hyde for Lorecue" is enough. A novel uses 
 so do not start one without being asked.
 
 The second way is an API key of Anthropic, OpenAI or OpenRouter. The user enters it on the setup page under AI, opens the
-details of a book, looks at the estimate and sets a budget. This costs money, so never start it yourself.
+details of a book, looks at the estimate and sets a budget. This costs money, so never start it yourself. The budget rests
+on an estimate, so tell the user to set a spending limit at the provider as well.
+
+Questions in the app always need this second way, even if an agent has read the book.
 
 ### 7. The phone
 
 The user downloads the APK from the [releases page](https://github.com/gittezla/lorecue/releases/latest), installs it,
-signs in with their Audiobookshelf account and enters `http://<address of this machine>:8674` as the Lorecue server.
+signs in with their Audiobookshelf account and enters `http://<address of this machine>:<port>` as the Lorecue server.
 
 ### Before you finish
 
 Run the check one last time. Then tell the user the address of the setup page, which book is being prepared, where the
-folder `data` is and that it belongs in their backup. Mention anything you skipped or could not test.
+folders `data` and `keys` are and that they belong in their backup. Mention anything you skipped or could not test.
 
 ## Updating later
 

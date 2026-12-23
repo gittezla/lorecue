@@ -1,3 +1,5 @@
+import struct
+
 import pytest
 from fakes import make_epub, png
 
@@ -81,3 +83,42 @@ def test_sentences():
 def test_folding():
     assert fold("Straße Œuvre Łódź Ærø") == "strasse oeuvre lodz aero"
     assert words("Don’t stop, l'été") == ["dont", "stop", "lete"]
+
+
+def big(width, height):
+    return png()[:16] + struct.pack(">II", width, height) + png()[24:]
+
+
+@pytest.mark.parametrize("limit, extra", [
+    ("MAX_FILE", {"OEBPS/c0.xhtml": "<html><body><p>" + "Word. " * 500 + "</p></body></html>"}),
+    ("MAX_ABOUT", {"OEBPS/nav.xhtml": "<html>" + " " * 3000 + "</html>"}), ("MAX_ABOUT", {"META-INF/encryption.xml": "<encryption>" + " " * 3000 + "</encryption>"}),
+    ("MAX_ALL", {}), ("MAX_MEMBERS", {f"x{n}": "" for n in range(2100)})])
+def test_every_limit_counts(tmp_path, monkeypatch, limit, extra):
+    path = make_epub(tmp_path / "b.epub", [("x", "<p>" + "Hi there. " * 100 + "</p>")] * 3, extra=extra)
+    epub.read_epub(path)
+    monkeypatch.setattr(epub, limit, 2000)
+    with pytest.raises(epub.EpubError, match="unusually large"):
+        epub.read_epub(path)
+
+
+def test_stylesheets_count_together(tmp_path, monkeypatch):
+    path = make_epub(tmp_path / "b.epub", [("x", "<p>Hi.</p>")], extra={f"OEBPS/{n}.css": ".a{color:red}" * 100 for n in range(20)})
+    monkeypatch.setattr(epub, "MAX_ALL", 10_000)
+    with pytest.raises(epub.EpubError, match="unusually large"):
+        epub.read_epub(path)
+
+
+def test_huge_images_are_left_out(tmp_path, monkeypatch):
+    body = "".join(f'<p><img src="{n}.png"/></p>' for n in ("wide", "area", "good", "last")) + "<p>Hi.</p>"
+    extra = {"OEBPS/wide.png": big(20_000, 10), "OEBPS/area.png": big(9000, 9000), "OEBPS/good.png": png(), "OEBPS/last.png": png()}
+    path = make_epub(tmp_path / "b.epub", [("x", body)], extra=extra)
+    assert [i["name"] for i in epub.read_epub(path)["images"]] == ["OEBPS/good.png", "OEBPS/last.png"]
+    monkeypatch.setattr(epub, "MAX_IMAGES", 3 * len(png()) + 10)
+    assert [i["name"] for i in epub.read_epub(path)["images"]] == ["OEBPS/good.png"]
+
+
+@pytest.mark.parametrize("code", ["utf-8", "utf-16"])
+def test_entities_are_refused_wherever_they_stand(tmp_path, code):
+    text = f'<?xml version="1.0" encoding="{code}"?><!--{"x" * 30_000}--><!DOCTYPE a [<!ENTITY b "c">]><a>&b;</a>'
+    with pytest.raises(epub.EpubError, match="unusual XML"):
+        epub.read_epub(make_epub(tmp_path / "b.epub", [("x", "<p>Hi.</p>")], extra={"META-INF/container.xml": text.encode(code)}))

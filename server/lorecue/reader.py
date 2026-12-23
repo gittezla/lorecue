@@ -9,15 +9,15 @@ import threading
 
 from . import checks, net, prompts
 from .knowledge import Rejected
-from .providers import NAMES, ProviderError, no_usage, parse_json, tokens
+from .providers import NAMES, ProviderError, most_tokens, no_usage, parse_json, tokens
 from .store import dump, now_iso, random_token, read_json, say, write_json
 
 REPAIRS = 2                         # rounds of corrections for one chapter
 LONGEST = 24_000                    # output tokens for one chapter, reasoning included
 SHORTEST = 5_000                    # with less than this left in the budget a chapter is not started
-SAFE = 1.6                          # texts may need this many times more tokens than estimated
 ACTIVE = ("waiting", "running")
 KEPT = 50
+SCHEMA = json.dumps(prompts.ENTRY_SCHEMA)
 
 
 class JobError(Exception):
@@ -79,6 +79,7 @@ class Reader:
         for job in self.jobs:                                # the service was restarted while a job was running
             if job["state"] == "running":
                 job["state"] = "waiting"
+            self._charge(job)                                # the request that was running then may have to be paid for
         self.pause = 60                                      # seconds before a chapter is tried again after an overload
 
     # -- jobs
@@ -93,17 +94,23 @@ class Reader:
         with self.lock:
             return copy.deepcopy(self.jobs)
 
-    def _plan(self, key):
-        """[(index, title, characters)] of the chapters that are still to be read."""
+    def _plan(self, key, include=()):
+        """[(index, title, characters)] of the chapters that are still to be read. include are parts that are usually left out."""
         meta = self.library.ready(key)
         if not meta:
             raise JobError("not_found", "There is no text for this book.")
         done = self.knowledge.done(key)
-        return [(i, c["title"], c["characters"]) for i, c in enumerate(meta["chapters"]) if i not in done and not c["skip"]]
+        return [(i, c["title"], c["characters"]) for i, c in enumerate(meta["chapters"]) if i not in done and (not c["skip"] or i in include)]
 
-    def estimate(self, key):
+    def _left_out(self, key):
+        """Parts that are not read unless somebody asks for it, and why."""
+        done = self.knowledge.done(key)
+        return [{"index": i, "title": c["title"], "characters": c["characters"], "reason": c["skip"]}
+                for i, c in enumerate(self.library.ready(key)["chapters"]) if c["skip"] and c["characters"] and i not in done]
+
+    def estimate(self, key, include=()):
         """Simulates the conversation. Reasoning cannot be known in advance, so this is a guess and says so."""
-        plan = self._plan(key)
+        plan = self._plan(key, include)
         provider, model = self.client.chosen("read")
         if not provider:
             raise JobError("no_ai_key", "No AI provider is set up. This is done on the setup page.")
@@ -131,11 +138,12 @@ class Reader:
                 else "There is nothing left to read in this book.")
         note += f" Prices {date}." if priced else " No price is known for this model, so only tokens are shown and the budget is counted in tokens."
         return {"inputTokens": usage["input"] + usage["write"] + usage["read"], "outputTokens": usage["output"],
-                "usd": round(cost, 2) if priced else None, "model": model, "note": note, "provider": provider, "chapters": len(plan)}
+                "usd": round(cost, 2) if priced else None, "model": model, "note": note, "provider": provider, "chapters": len(plan),
+                "leftOut": self._left_out(key)}
 
-    def start(self, key, budget=None, budget_tokens=None):
+    def start(self, key, budget=None, budget_tokens=None, include=()):
         """budget is in US dollars. A model without a known price needs budget_tokens instead."""
-        plan = self.estimate(key)
+        plan = self.estimate(key, include)
         if not plan["chapters"]:
             raise JobError("bad_request", "All chapters of this book are finished.")
 
@@ -152,7 +160,8 @@ class Reader:
                 raise JobError("busy", "This book is already being read.")
             job = {"id": random_token(9), "key": key, "title": self.library.books()[key]["title"], "state": "waiting",
                    "provider": plan["provider"], "model": plan["model"], "budget": budget, "budgetTokens": budget_tokens if budget is None else None,
-                   "spent": 0.0 if budget is not None else None, "usage": no_usage(), "chapters": plan["chapters"], "done": 0,
+                   "spent": 0.0 if budget is not None else None, "usage": no_usage(), "aside": None, "include": sorted(include),
+                   "chapters": plan["chapters"], "done": 0,
                    "current": "", "message": "", "createdAt": now_iso(), "updatedAt": now_iso(),
                    "estimate": {k: plan[k] for k in ("inputTokens", "outputTokens", "usd")}}
             old = [j for j in self.jobs if j["state"] not in ACTIVE]
@@ -219,21 +228,32 @@ class Reader:
                 if cost is None:                             # the price list was changed while the job was running
                     raise JobError("budget_reached", "The price of this model is not known any more, so the budget cannot be watched.")
                 job["spent"] = round(job["spent"] + cost, 6)
+            job["aside"] = None
             self._save(job)
 
-    def _affordable(self, job, characters):
-        """The number of output tokens the next request may use without breaking the budget, whatever happens. 0 for none."""
-        prompt = int(tokens(job["provider"], characters) * SAFE)
+    @staticmethod
+    def _charge(job):
+        """Counts a request as if it had cost all that was set aside for it, because nobody can say what it did cost."""
+        aside = job.get("aside")
+        if aside:
+            job["usage"]["input"] += aside["input"]
+            job["usage"]["output"] += aside["output"]
+            if job["spent"] is not None:
+                job["spent"] = round(job["spent"] + aside["usd"], 6)
+        job["aside"] = None
+
+    def _affordable(self, job, prompt):
+        """The number of output tokens the next request may use so that it still fits into the budget. 0 for none."""
+        prices = self.client.prices
         if job["spent"] is None:
             left = job["budgetTokens"] - sum(job["usage"].values()) - prompt
+        elif not prices.of(job["provider"], job["model"]):
+            return 0
         else:
-            p = self.client.prices.of(job["provider"], job["model"])
-            if p and p.get("above") and prompt > p["above"]:
-                p = p["long"]
-            if not p:
-                return 0
-            money = job["budget"] - job["spent"] - prompt * max(p.get("write", 0), p["input"]) / 1e6
-            left = money / (p["output"] / 1e6) if p["output"] else LONGEST
+            base = prices.most(job["provider"], job["model"], prompt, 0)
+            each = prices.most(job["provider"], job["model"], prompt, 1) - base
+            money = job["budget"] - job["spent"] - base
+            left = money / each if each else LONGEST if money > 0 else 0
         return min(LONGEST, int(left)) if left >= SHORTEST else 0
 
     # -- reading
@@ -247,7 +267,7 @@ class Reader:
         language = self.settings.get("language") or meta["language"]
         system, limit = prompts.reader(language), self.settings.get("contextTokens")
         conversation = []
-        for index, title, _ in self._plan(key):
+        for index, title, _ in self._plan(key, job.get("include") or ()):
             if stop.is_set():
                 raise net.Cancelled()
             book = self.library.load(key)
@@ -273,15 +293,24 @@ class Reader:
     def _request(self, job, stop, system, messages):
         """An Answer, or None if the budget does not allow another request."""
         for attempt in range(4):
-            longest = self._affordable(job, len(system) + sum(len(m["content"]) for m in messages))
+            prompt = most_tokens(system, SCHEMA, *(m["content"] for m in messages))
+            longest = self._affordable(job, prompt)
             if not longest:
                 return None
+            with self.lock:
+                self._save(job, aside={"input": prompt, "output": longest, "usd": 0.0 if job["spent"] is None else
+                                       self.client.prices.most(job["provider"], job["model"], prompt, longest)})
             try:
                 answer = self.client.ask(job["provider"], job["model"], system, messages, longest, prompts.ENTRY_SCHEMA,
                                          self.settings.get("effort"), stop, job["id"])
             except (ProviderError, net.Cancelled) as error:
-                if error.usage:
-                    self._count(job, error.usage)
+                if error.usage:                              # what was written before it broke off is not known for certain
+                    self._count(job, {**error.usage, "output": longest} if error.unclear else error.usage)
+                else:
+                    with self.lock:
+                        if error.unclear:
+                            self._charge(job)
+                        self._save(job, aside=None)
                 if isinstance(error, net.Cancelled) or not error.retry or attempt == 3:
                     raise
                 if stop.wait(self.pause):

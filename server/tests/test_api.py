@@ -18,20 +18,50 @@ def test_ping_needs_no_sign_in(http):
 CALLS = [("GET", "/v1/books"), ("GET", "/v1/books/story/text"), ("GET", "/v1/books/story/images/0"), ("GET", "/v1/books/story/knowledge"),
          ("POST", "/v1/books/story/ask"), ("GET", "/v1/backup"), ("POST", "/v1/backup")]
 WRITER = [("GET", "/v1/books/story/chapters"), ("GET", "/v1/books/story/chapters/0"), ("GET", "/v1/books/story/state?before=0"),
-          ("PUT", "/v1/books/story/chapters/0/knowledge"), ("GET", "/v1/jobs"), ("POST", "/v1/jobs"), ("DELETE", "/v1/jobs/x"),
-          ("GET", "/v1/jobs/estimate?key=story"), ("GET", "/v1/status"), ("PUT", "/v1/books/story/transcript")]
+          ("PUT", "/v1/books/story/chapters/0/knowledge")]
+OWNER = [("GET", "/v1/jobs"), ("POST", "/v1/jobs"), ("DELETE", "/v1/jobs/x"), ("GET", "/v1/jobs/estimate?key=story")]
+COMMAND = [("GET", "/v1/status"), ("PUT", "/v1/books/story/transcript")]
 
 
-@pytest.mark.parametrize("method, path", CALLS + WRITER)
+@pytest.mark.parametrize("method, path", CALLS + WRITER + OWNER + COMMAND)
 def test_nothing_without_a_valid_token(ready, http, method, path):
     for token in ("", "wrong", "off-token"):
         status, body = http(method, path, {} if method != "GET" else None, token=token)
         assert (status, body["error"]) == (401, "unauthorized") and body["message"]
 
 
-@pytest.mark.parametrize("method, path", WRITER)
-def test_users_cannot_write_knowledge(ready, http, method, path):
+@pytest.mark.parametrize("method, path", WRITER + OWNER + COMMAND)
+def test_users_can_only_read(ready, http, method, path):
     assert http(method, path, {} if method != "GET" else None, token="reader-token")[0] == 403
+
+
+def test_every_token_only_does_its_own_work(ready, http):
+    importer, command = ready.settings.key("import_token"), ready.settings.key("command_token")
+    assert importer and command and importer != command
+
+    def forbidden(token, calls):
+        return [http(m, p, {} if m != "GET" else None, token=token)[0] == 403 for m, p in calls]
+    assert all(forbidden(importer, OWNER + COMMAND + CALLS[-3:])) and not any(forbidden(importer, WRITER))
+    assert all(forbidden(command, OWNER + WRITER + CALLS)) and not any(forbidden(command, COMMAND))
+    assert not any(forbidden("admin-token", OWNER + WRITER + COMMAND)) and ready.reader.list() == []
+
+
+def test_somebody_who_is_no_admin_any_more(app, ready, http, abs_server):
+    sign_in(http)
+    assert http("GET", "/v1/jobs", token="admin-token")[0] == 200 and http.setup("GET", "state")[0] == 200
+    abs_server.users["admin-token"]["type"] = "user"
+    assert http("GET", "/v1/jobs", token="admin-token")[0] == 403
+    assert http.setup("POST", "token", {})[0] == 401 and http.setup("GET", "state")[0] == 401
+
+
+def test_a_page_that_is_only_looked_at_asks_once_a_minute(app, abs_server):
+    now = [1000.0]
+    auth = Auth(app.abs, app.settings, clock=lambda: now[0])
+    session, calls = auth.open_session("admin-token"), len(abs_server.calls)
+    assert auth.session(session) and auth.session(session) and len(abs_server.calls) == calls + 1
+    now[0] += 61
+    abs_server.users["admin-token"]["isActive"] = False
+    assert not auth.session(session) and not auth.session("")
 
 
 def test_book_list_and_text(ready, http):
@@ -107,10 +137,10 @@ def test_stale_and_bad_questions(ready, http):
     ready.settings.set_key("anthropic_api_key", "k")
     ready.settings.update(provider="anthropic")
     version = ready.library.ready("story")["version"]
-    good = {"question": "Who?", "sentence": 3, "version": version}
+    good = {"question": "Who?", "until": 3, "version": version}
     status, body = http("POST", "/v1/books/story/ask", {**good, "version": "old"}, token="reader-token")
     assert (status, body["error"]) == (409, "stale")
-    for change in ({"question": ""}, {"question": "x" * 1001}, {"sentence": -1}, {"sentence": "3"}, {"sentence": None}, {"sentence": None, "time": 5},
+    for change in ({"question": ""}, {"question": "x" * 1001}, {"until": -1}, {"until": "3"}, {"until": None}, {"until": True}, {"until": 0},
                    {"history": "x"}, {"history": [{"question": 1, "answer": "x"}]}):
         assert http("POST", "/v1/books/story/ask", {**good, **change}, token="reader-token")[1]["error"] == "bad_request", change
     assert http("POST", "/v1/books/story/ask", good, token=ready.settings.key("import_token"))[0] == 403
@@ -124,7 +154,7 @@ def test_provider_errors_are_never_a_sign_in_error(ready, http, ai):
     ready.settings.set_key("anthropic_api_key", "k")
     ready.settings.update(provider="anthropic")
     ai.reply = lambda _: (401, {}, {"error": {"message": "invalid"}})
-    status, body = http("POST", "/v1/books/story/ask", {"question": "Who?", "sentence": 3, "version": ready.library.ready("story")["version"]},
+    status, body = http("POST", "/v1/books/story/ask", {"question": "Who?", "until": 3, "version": ready.library.ready("story")["version"]},
                         token="reader-token")
     assert (status, body["error"]) == (502, "provider_error")
 
@@ -134,15 +164,17 @@ def test_import_calls(ready, http):
     assert len(http("GET", "/v1/books", token=token)[1]["books"]) == 1
     status, body = http("GET", "/v1/books/story/chapters", token=token)
     assert body["chapters"][1] == {"index": 1, "title": "Chapter 1", "from": 41, "until": 82, "characters": body["chapters"][1]["characters"],
-                                   "done": False, "skip": False}
+                                   "done": False, "skip": False, "reason": ""}
     status, chapter = http("GET", "/v1/books/story/chapters/1", token=token)
     assert len(chapter["text"]) == body["chapters"][1]["characters"] and "Mark01x039" in chapter["text"] and "Mark02" not in chapter["text"]
     assert http("GET", "/v1/books/story/chapters/9", token=token)[0] == 404
     path = "/v1/books/story/chapters/1/knowledge"
-    status, body = http("PUT", path, entry(1, summary=""), token=token)
+    version = {"version": chapter["version"]}
+    assert http("PUT", path, entry(1), token=token)[1]["message"].startswith("version is missing")
+    status, body = http("PUT", path, {**entry(1, summary=""), **version}, token=token)
     assert (status, body["error"]) == (400, "bad_request") and body["problems"] == ["The summary is missing or not text"]
     assert http("PUT", path, {**entry(1), "version": "old"}, token=token)[1]["error"] == "stale"
-    status, body = http("PUT", path, entry(1), token=token)
+    status, body = http("PUT", path, {**entry(1), **version}, token=token)
     assert status == 200 and body["knowledgeVersion"]
     assert http("GET", "/v1/books/story/chapters", token=token)[1]["chapters"][1]["done"] is True
     status, state = http("GET", "/v1/books/story/state?before=2", token=token)
@@ -256,6 +288,7 @@ def test_keys_go_in_but_never_out(app, http, capsys):
         assert "very-hidden" not in body and "admin-token" not in body and app.settings.key("import_token") not in body
     assert http.setup("GET", "state")[1]["keys"]["openai_api_key"] == "page"
     assert stat.S_IMODE(os.stat(app.data / "keys.json").st_mode) == 0o600
+    assert [p.name for p in (app.data / "speech").rglob("*") if p.is_file()] == []           # the transcriber sees nothing of this
     assert "very-hidden" not in (app.data / "settings.json").read_text() if (app.data / "settings.json").exists() else True
     out = capsys.readouterr()
     assert "very-hidden" not in out.out + out.err and "admin-token" not in out.out + out.err
@@ -308,7 +341,7 @@ def test_books_on_the_setup_page(ready, http):
     assert http.setup("POST", "transcribe", {"key": "story", "on": True})[0] == 200
     row = http.setup("GET", "state")[1]["books"][0]
     assert row["transcript"] == "waiting" and row["chapters"] == 5 and row["known"] == 0
-    (ready.data / "transcriber/status.json").write_text(json.dumps({"time": time.time(), "state": "idle", "errors": {"story": "Broken file."}}))
+    (ready.data / "speech/transcriber/status.json").write_text(json.dumps({"time": time.time(), "state": "idle", "errors": {"story": "Broken file."}}))
     row = http.setup("GET", "state")[1]["books"][0]
     assert (row["transcript"], row["problem"]) == ("failed", "Broken file.")
     ready.knowledge.put("story", 0, entry(0), "agent")

@@ -59,7 +59,8 @@ services:
     volumes:
       - *books
       - *more-books
-      - "${DATA_DIR:-./data}:/data"
+      # Only this part of the data folder. Keys, settings, knowledge and backups are out of its reach
+      - "${DATA_DIR:-./data}/speech:/data"
     mem_limit: "${TRANSCRIBER_MEMORY:-2g}"
     cpus: "${TRANSCRIBER_CPUS:-2}"
     cpu_shares: 128

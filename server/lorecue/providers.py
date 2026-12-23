@@ -25,7 +25,10 @@ class ProviderError(Exception):
     """The message is meant for people and never contains the key or the request.
 
     usage is set if the answer broke off after it had started, because the tokens up to there are paid for all the same.
+    unclear is set if the request was on its way and nobody knows whether it has to be paid for.
     """
+
+    unclear = False
 
     def __init__(self, message, retry=False, wait=0):
         super().__init__(message)
@@ -74,6 +77,21 @@ class Prices:
         if price.get("above") and usage["input"] + usage["write"] + usage["read"] > price["above"]:
             price = price["long"]
         return sum(usage[k] * price.get(k, price["input"]) for k in ("input", "write", "read", "output")) / 1e6
+
+    def most(self, provider, model, prompt, output):
+        """The highest price for so many tokens, with nothing in the cache of the provider."""
+        price = self.of(provider, model)
+        if price.get("above") and prompt > price["above"]:
+            price = price["long"]
+        return (prompt * max(price.get("write", 0), price["input"]) + output * price["output"]) / 1e6
+
+
+def most_tokens(*texts):
+    """A cautious number of tokens for budgets. It is more than usual texts need, but it is still an estimate, because every
+    model counts in its own way."""
+    plain = sum(sum(map(str.isascii, t)) for t in texts)
+    other = sum(len(t.encode("utf-8", "replace")) for t in texts) - plain
+    return int(plain / 1.5 + other) + 50 * len(texts)
 
 
 def tokens(provider, text_or_length):
@@ -149,7 +167,7 @@ class Client:
                 return build(provider, model, system, messages, longest, schema, effort, stop, session)
             except ProviderError as error:
                 # Tokens that were used have to be counted by the caller first, and a person does not wait for minutes
-                if not error.retry or error.usage or attempt == 3 or not stop:
+                if not error.retry or error.usage or error.unclear or attempt == 3 or not stop:
                     raise
                 pause = min(120, max(error.wait, 5 * 3 ** attempt))
             if stop.wait(pause):
@@ -183,9 +201,16 @@ class Client:
                     if data:
                         yield json.loads(data)
         except net.NetError as error:
-            raise ProviderError(f"{NAMES[provider]} cannot be reached or broke off, {error}.", retry=True) from None
+            broken = ProviderError(f"{NAMES[provider]} cannot be reached or broke off, {error}.", retry=True)
+            broken.unclear = request.sent
+            raise broken from None
         except ValueError:
-            raise ProviderError(f"{NAMES[provider]} sent something that cannot be read.", retry=True) from None
+            broken = ProviderError(f"{NAMES[provider]} sent something that cannot be read.", retry=True)
+            broken.unclear = True
+            raise broken from None
+        except net.Cancelled as error:
+            error.unclear = request.sent
+            raise
         finally:
             finished.set()
 
@@ -228,7 +253,7 @@ class Client:
                     about = event.get("error") or {}
                     raise explain(provider, 529 if about.get("type") == "overloaded_error" else 500, event, {})
             if not reason:
-                raise ProviderError(f"{NAMES[provider]} broke off in the middle of the answer.", retry=True)
+                raise broken_off(provider)
         except (ProviderError, net.Cancelled) as error:
             if any(usage.values()):
                 error.usage = {**usage, "output": max(usage["output"], tokens(provider, received))}
@@ -275,7 +300,7 @@ class Client:
                 if event.get("usage"):
                     usage, usd = chat_usage(event["usage"])
             if not reason:
-                raise ProviderError(f"{NAMES[provider]} broke off in the middle of the answer.", retry=True)
+                raise broken_off(provider)
         except (ProviderError, net.Cancelled) as error:
             if usage or received and "".join(text):
                 error.usage = usage or {**guess, "output": tokens(provider, "".join(text))}
@@ -308,6 +333,12 @@ def openrouter_price(p):
     except (TypeError, KeyError, ValueError, AttributeError):
         return None
     return price if min(price.values()) >= 0 else None
+
+
+def broken_off(provider):
+    error = ProviderError(f"{NAMES[provider]} broke off in the middle of the answer.", retry=True)
+    error.unclear = True
+    return error
 
 
 def explain(provider, status, body, headers):

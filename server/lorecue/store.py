@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 KEY_NAMES = ("audiobookshelf_api_key", "anthropic_api_key", "openai_api_key", "openrouter_api_key", "custom_api_key",
-             "import_token")
+             "import_token", "command_token")
 
 DEFAULTS = {
     "transcribeAll": False,
@@ -41,7 +41,7 @@ def random_token(size=32):
     return base64.urlsafe_b64encode(os.urandom(size)).decode().rstrip("=")
 
 
-def write_bytes(path, data, mode=0o640):
+def write_bytes(path, data, mode=0o600):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.new")
@@ -58,8 +58,8 @@ def dump(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def write_json(path, value, mode=0o640):
-    write_bytes(path, dump(value), mode)
+def write_json(path, value):
+    write_bytes(path, dump(value))
 
 
 def read_json(path, default=None):
@@ -86,7 +86,7 @@ def write_gz(path, data):
 
 
 class Settings:
-    """settings.json holds the plain settings, keys.json (mode 0600) the API keys and the import token.
+    """settings.json holds the plain settings, keys.json the API keys, the import token and the token of the command line.
 
     A key file in key_folder wins over a value entered on the setup page. Values are never logged and leave this class
     only through key().
@@ -133,11 +133,13 @@ class Settings:
                 self._keys[name] = value
             else:
                 self._keys.pop(name, None)
-            write_json(self.key_path, self._keys, 0o600)
+            write_json(self.key_path, self._keys)
 
     def new_import_token(self):
         self.set_key("import_token", "lct_" + random_token())
 
-    def ensure_import_token(self):
+    def ensure_tokens(self):
         if not self.key("import_token"):
             self.new_import_token()
+        if not self.key("command_token"):
+            self.set_key("command_token", random_token())

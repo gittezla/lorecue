@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import VERSION, net
 from .absapi import Abs, AbsDenied, AbsError
-from .library import Folders, match
+from .library import SPEECH, Folders, match
 from .server import App, serve
 from .store import Settings, read_json
 
@@ -47,6 +47,9 @@ def check(c):
         line("ok", "The data folder is writable")
     else:
         line("problem", f"The data folder cannot be written by {who}. Change its owner or set PUID and PGID")
+    speech = c["data"] / SPEECH
+    if data_ok and speech.is_dir() and not all(writable(p) for p in (speech, *(p for p in speech.iterdir() if p.is_dir()))):
+        line("problem", f"The folder {SPEECH} inside the data folder cannot be written by {who}. Change its owner as well")
     readable = os.access(c["data"] / "keys.json", os.R_OK) or not (c["data"] / "keys.json").exists()
     settings = Settings(c["data"], c["keys"]) if readable else None
 
@@ -90,9 +93,9 @@ def check(c):
     elif len(seen) == len(places):
         line("problem", "The book folder is empty. Does LIBRARY_DIR point to the right place?")
 
-    status = read_json(c["data"] / "transcriber" / "status.json", {}) or {} if data_ok else {}
+    status = read_json(speech / "transcriber" / "status.json", {}) or {} if data_ok else {}
     alive = time.time() - (status.get("time") or 0) < 180
-    if (c["data"] / "models" / c["model"].replace("/", "_") / "complete").is_file():
+    if (speech / "models" / c["model"].replace("/", "_") / "complete").is_file():
         line("ok", f"The speech model {c['model']} is there")
     elif alive and status.get("state") == "downloading":
         line("waiting", f"The speech model {c['model']} is being downloaded. Run this check again in a few minutes")
@@ -128,8 +131,8 @@ def check(c):
 
 
 def call(c, method, path, body=None):
-    """A call to the running service. The import token stays inside the container."""
-    headers = {"Authorization": "Bearer " + Settings(c["data"], c["keys"]).key("import_token")}
+    """A call to the running service. Its token never leaves the container and is good for these commands only."""
+    headers = {"Authorization": "Bearer " + Settings(c["data"], c["keys"]).key("command_token")}
     try:
         r = net.Request(method, f"http://127.0.0.1:{c['port']}{path}", headers, body, 60).read()
     except net.NetError as error:
@@ -175,6 +178,8 @@ def main(argv=None):
     if a.command == "serve":
         if not c["data"].is_dir() or not writable(c["data"]):
             sys.exit(f"The data folder cannot be written by user {os.getuid()} and group {os.getgid()}. Change its owner or set PUID and PGID.")
+        if (c["data"] / SPEECH).is_dir() and not writable(c["data"] / SPEECH):
+            sys.exit(f"The folder {SPEECH} inside the data folder cannot be written by user {os.getuid()} and group {os.getgid()}. Change its owner.")
         serve(App(c["data"], c["library"], c["abs"], c["keys"], c["scan"]), "0.0.0.0", c["port"])
         return 0
     if a.command == "check":

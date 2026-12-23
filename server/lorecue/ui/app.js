@@ -241,12 +241,16 @@ function drawBook() {
   $("book-knowledge").textContent = !b.ready ? "The text is not ready yet." : b.known + " of " + b.chapters + " chapters have summaries, characters and places.";
   const more = [];
   if (active) more.push(button("Stop reading", () => call("POST", "stop", { id: job.id })));
-  else if (b.ready && b.known < b.chapters) more.push(el("button", { type: "button", textContent: "Estimate the cost of reading it with AI", onclick: askEstimate }));
+  else if (b.ready && (b.known < b.chapters || b.leftOut)) more.push(el("button", { type: "button", textContent: "Estimate the cost of reading it with AI", onclick: askEstimate }));
   if (b.known && !active) more.push(el("button", { type: "button", textContent: "Remove the knowledge", onclick: e => {
     if (confirm("Remove the knowledge about " + b.title + "? Reading it again costs money or plan usage.")) act(e.target, () => call("POST", "forget", { key: b.key }));
   } }));
   $("book-knowledge-buttons").replaceChildren(...more);
-  $("book-budget").hidden = !estimate || active || estimate.key !== b.key;
+  const asked = estimate && !active && estimate.key === b.key;
+  $("book-budget").hidden = !asked;
+  $("book-left-out").hidden = !asked || !estimate.leftOut.length;
+  $("left-out-list").replaceChildren(...(asked ? estimate.leftOut.map(c => el("label", { className: "check" },
+    el("input", { type: "checkbox", value: c.index }), " " + c.title + ", " + number.format(c.characters) + " characters, " + c.reason)) : []));
   $("book-estimate").textContent = active ? jobLine(job) : estimate && estimate.key === b.key ? estimateLine() : "";
 
   $("book-pair").hidden = !b.paired;
@@ -269,7 +273,7 @@ async function askEstimate(event) {
   try {
     estimate = { ...await call("GET", "estimate?key=" + encodeURIComponent(key)), key };
     const usd = estimate.usd !== null;
-    $("budget-label").textContent = usd ? "Budget in US dollars, reading stops before it is exceeded" : "Budget in tokens, reading stops before it is exceeded";
+    $("budget-label").textContent = usd ? "Budget in US dollars" : "Budget in tokens";
     $("budget").step = usd ? "0.1" : "10000";
     $("budget").value = usd ? Math.max(0.5, estimate.usd * 1.5).toFixed(2) : Math.round((estimate.inputTokens + estimate.outputTokens) * 1.5);
     drawBook();
@@ -282,7 +286,8 @@ async function askEstimate(event) {
 
 $("start-job").onclick = e => act(e.target, async () => {
   const value = Number($("budget").value);
-  await call("POST", "job", { key: opened, ...(estimate.usd === null ? { budgetTokens: value } : { budget: value }) });
+  const include = [...document.querySelectorAll("#left-out-list input:checked")].map(x => Number(x.value));
+  await call("POST", "job", { key: opened, include, ...(estimate.usd === null ? { budgetTokens: value } : { budget: value }) });
   estimate = null;
 });
 $("unpair").onclick = e => act(e.target, () => call("POST", "pair", { key: opened, ebook: "" }), "The e-book was disconnected. You can choose another one in the list of audiobooks without an EPUB.");

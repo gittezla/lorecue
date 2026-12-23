@@ -18,7 +18,7 @@ class NetError(Exception):
 class Cancelled(Exception):
     """Somebody called cancel() while the request was running."""
 
-    usage = None
+    usage, unclear = None, False
 
 
 class Response:
@@ -56,6 +56,7 @@ class Request:
             self.conn = http.client.HTTPConnection(parts.hostname, port, timeout=timeout)
         self._sock = None
         self._cancelled = False
+        self.sent = False                    # the other side may have got the request
         self._lock = threading.Lock()
 
     def cancel(self):
@@ -74,6 +75,7 @@ class Request:
             self._sock = self.conn.sock
             if self._cancelled:
                 raise Cancelled()
+        self.sent = True
         self.conn.request(self.method, self.path, body=self.body, headers=self.headers)
         return self.conn.getresponse()
 

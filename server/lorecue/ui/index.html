@@ -112,19 +112,21 @@
       <h2>Questions in the app</h2>
       <label class="check"><input id="ask-enabled" type="checkbox"> Users may ask questions about their books</label>
       <div class="fields">
-        <label for="ask-usd">Daily limit in US dollars</label>
+        <label for="ask-usd">Daily limit in US dollars, estimated</label>
         <input id="ask-usd" type="number" min="0" max="1000" step="0.1">
         <label for="ask-tokens">Daily limit in tokens, for models without a known price</label>
         <input id="ask-tokens" type="number" min="0" step="100000">
       </div>
       <p id="ask-today" class="muted"></p>
+      <p class="muted">All limits on this page rest on a cautious estimate, because only the provider knows the exact number of tokens. Set a spending limit in your account at the provider as well.</p>
       <p><button id="save-ask" class="primary" type="button">Save</button></p>
 
       <h2>Books being read</h2>
       <div id="job-list"></div>
 
       <h2>Coding agent</h2>
-      <p class="muted">With the Lorecue skill, an agent such as Claude Code, Codex or GitHub Copilot reads books with your own plan and sends the result here. It asks for the address of this server and for this import token. The token gives access to the texts of all books, so treat it like a password.</p>
+      <p class="muted">With the Lorecue skill, an agent such as Claude Code, Codex or GitHub Copilot reads books with your own plan and sends the result here. It asks for the address of this server and for this import token.</p>
+      <p class="muted">Whoever has the token can read the texts of all books on this server and write or replace their summaries. They cannot start paid reading, ask questions, change settings or see keys and backups. Treat it like a password. If it got into the wrong hands, make a new one, and the old one stops working at once.</p>
       <div class="with-button"><input id="token" type="password" readonly aria-label="Import token"><button id="show-token" type="button">Show</button><button id="new-token" type="button">Make a new one</button></div>
     </section>
 
@@ -152,6 +154,10 @@
   <h3>Knowledge</h3>
   <p id="book-knowledge"></p>
   <p id="book-estimate" class="muted"></p>
+  <div id="book-left-out" hidden>
+    <p class="muted">These parts are left out, because they do not look like a part of the story. Tick one to have it read as well.</p>
+    <div id="left-out-list"></div>
+  </div>
   <div id="book-budget" class="with-button" hidden><label for="budget" id="budget-label"></label><input id="budget" type="number" min="0"><button id="start-job" class="primary" type="button">Start reading</button></div>
   <p id="book-knowledge-buttons" class="buttons"></p>
   <div id="book-pair" hidden>

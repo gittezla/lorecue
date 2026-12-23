@@ -6,7 +6,9 @@ import time
 import pytest
 from fakes import entry, everything_sent, person, sse
 
-from lorecue.reader import JobError, Reader
+from lorecue import prompts
+from lorecue.providers import most_tokens
+from lorecue.reader import SCHEMA, JobError, Reader
 
 ASKED = re.compile(r"Chapter with index (\d+)")
 
@@ -75,13 +77,56 @@ def test_the_worst_answer_never_breaks_the_budget(reader, ai, budget):
 
 def test_unknown_price_needs_a_limit_in_tokens(reader, ready, ai):
     ready.settings.update(models={"anthropic": {"read": "brand-new"}})
+    first = most_tokens(prompts.reader("en"), SCHEMA, ready.library.load("story").chapter(0))
     assert reader.estimate("story")["usd"] is None
     with pytest.raises(JobError, match="budgetTokens"):
         reader.start("story", budget=5)
     ai.usage = (0, 0, 0, 5000)
-    reader.start("story", budget_tokens=20_000)
+    reader.start("story", budget_tokens=first + 15_000)
     job = wait(reader, "budget")
-    assert job["spent"] is None and sum(job["usage"].values()) <= 20_000
+    assert job["spent"] is None and 0 < sum(job["usage"].values()) <= first + 15_000
+
+
+def test_a_request_nobody_knows_the_price_of_counts_in_full(reader, ready, ai):
+    def cut_off(body):
+        if len(ai.seen) == 1:
+            return 200, {"Content-Type": "text/event-stream"}, sse()                    # breaks off before the usage is known
+        return json.dumps(entry(index_of(body)))
+    ai.reply, ai.usage = cut_off, (0, 0, 0, 0)
+    reader.start("story", budget=5)
+    job, first = wait(reader, "done"), ai.seen[0]
+    assert job["usage"]["output"] == first["max_tokens"] and job["spent"] >= first["max_tokens"] * 20 / 1e6 and job["aside"] is None
+
+
+def test_a_refused_request_costs_nothing(reader, ai):
+    ai.reply = lambda body: (400, {}, {"error": {"message": "no"}})
+    reader.start("story", budget=5)
+    job = wait(reader, "failed")
+    assert job["spent"] == 0 and sum(job["usage"].values()) == 0
+
+
+def test_a_killed_service_counts_the_request_that_was_running(reader, ready):
+    with reader.lock:
+        reader.jobs.append({"id": "x", "state": "running", "key": "story", "spent": 1.0, "usage": {"input": 5, "write": 0, "read": 0, "output": 5},
+                            "aside": {"input": 100, "output": 50, "usd": 0.25}})
+        reader._save()
+    job = Reader(ready.data, ready.library, ready.knowledge, ready.settings, ready.client).jobs[-1]
+    assert (job["spent"], job["usage"]["input"], job["usage"]["output"], job["aside"]) == (1.25, 105, 55, None)
+
+
+def test_parts_that_are_left_out_can_be_read_as_well(reader, ready, ai, folder, story):
+    from fakes import make_epub
+    make_epub(folder / "Ann Example/A Small Book/book.epub", [("Glossary", "<p>" + "Words of the harbour. " * 20 + "</p>"), story[0]])
+    ready.library.build_all()
+    assert [(c["index"], c["reason"]) for c in reader.estimate("story")["leftOut"]] == [(0, "front or back matter")]
+    reader.start("story", budget=5)
+    assert wait(reader, "done")["chapters"] == 1 and ready.knowledge.done("story") == {1}
+    row = ready.book_rows()[0]
+    assert (row["known"], row["chapters"], row["leftOut"]) == (1, 1, 1)                 # finished, but the rest can still be added
+    reader.start("story", budget=5, include=[0])
+    wait(reader, "done")
+    row = ready.book_rows()[0]
+    assert ready.knowledge.done("story") == {0, 1} and (row["known"], row["chapters"], row["leftOut"]) == (2, 2, 0)
 
 
 def test_estimate(reader, ready):

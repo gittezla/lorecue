@@ -3,15 +3,18 @@
 
   lorecue.py setup                    ask for server address and import token (run this yourself in a terminal)
   lorecue.py books                    list books
-  lorecue.py chapters KEY             list the chapters of a book
+  lorecue.py chapters KEY             list the chapters of a book, without the titles of later ones
   lorecue.py next KEY [--skip 0,1]    write the next open chapter and the state before it into files
   lorecue.py save KEY INDEX           check the entry file and store it on the server
+  lorecue.py clean KEY                delete the files of a book from this computer
 """
 import argparse
 import getpass
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import urllib.error
 import urllib.parse
@@ -46,6 +49,25 @@ def load_config():
         raise Problem(f'No Lorecue server is set up. Run this in your own terminal:\n  python3 "{Path(__file__).resolve()}" setup')
 
 
+class Stale(Problem):
+    """The text of the book has changed on the server."""
+
+
+def write_private(path, text):
+    """The files hold the token or the text of a book, so only this user may read them."""
+    fresh = path.with_name(path.name + ".new")
+    fresh.unlink(missing_ok=True)
+    with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        f.write(text)
+    fresh.replace(path)
+
+
+def private_folder(path):
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.chmod(0o700)
+    return path
+
+
 def call(method, path, body=None, config=None):
     server, token = config or load_config()
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -66,7 +88,7 @@ def call(method, path, body=None, config=None):
         except (ValueError, AttributeError):
             text, problems = "unexpected answer, is this the address of the Lorecue server?", []
         lines = [f"The server answered {error.code}: {text}"] + [f"- {p}" for p in problems]
-        raise Problem("\n".join(lines))
+        raise (Stale if error.code == 409 else Problem)("\n".join(lines))
     except (urllib.error.URLError, OSError) as error:
         raise Problem(f"The server cannot be reached: {getattr(error, 'reason', error)}")
     try:
@@ -92,12 +114,8 @@ def setup():
     if not token:
         raise Problem("No token entered.")
     books = call("GET", "/v1/books", config=(server, token)).get("books", [])
-    CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    fresh = CONFIG.with_suffix(".new")
-    fresh.unlink(missing_ok=True)
-    with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
-        json.dump({"server": server, "token": token}, f)
-    fresh.replace(CONFIG)
+    private_folder(CONFIG.parent)
+    write_private(CONFIG, json.dumps({"server": server, "token": token}))
     print(f"Connected, {len(books)} books found. You can go back to your agent.")
 
 
@@ -111,37 +129,59 @@ def books():
         print("The server has no books yet.")
 
 
-def chapter_list(key):
-    return call("GET", book_path(key, "/chapters"))["chapters"]
-
-
 def chapters(key):
-    rows = chapter_list(key)
+    rows = call("GET", book_path(key, "/chapters"))["chapters"]
     for c in rows:
         mark = "done" if c["done"] else "skip" if c.get("skip") else "open"
-        print(f"{c['index']:>4}  {mark}  {c['characters']:>7}  {c['title']}")
+        # The title of a chapter that is still to come can give something away
+        about = c["title"] if mark == "done" else f"{c['title']} ({c.get('reason') or 'left out'})" if mark == "skip" else ""
+        print(f"{c['index']:>4}  {mark}  {c['characters']:>7}  {about}".rstrip())
     left = [c for c in rows if not c["done"] and not c.get("skip")]
     print(f"Open: {len(left)} chapter{'' if len(left) == 1 else 's'}, {sum(c['characters'] for c in left)} characters of text")
 
 
-def files(key, index):
-    folder = WORK / key
-    folder.mkdir(parents=True, exist_ok=True)
+def book_folder(key):
+    """One folder for each server and book, because two servers may use the same key."""
+    book_path(key)
+    name = hashlib.sha256(load_config()[0].encode()).hexdigest()[:12]
+    return private_folder(private_folder(private_folder(WORK) / name) / key)
+
+
+def files(key, index, version):
+    """The three files of a chapter. Every version of the text has its own folder, so that no draft ends up at another text."""
+    if not KEY.fullmatch(version):
+        raise Problem("The server sent a version that cannot be right.")
+    folder = private_folder(book_folder(key) / version)
     return folder / f"{index:04d}.txt", folder / f"{index:04d}.state.json", folder / f"{index:04d}.entry.json"
 
 
+def versions(key):
+    """Chapter number -> version of the text this computer has read."""
+    try:
+        return json.loads((book_folder(key) / "versions.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def next_chapter(key, skip):
-    rows = chapter_list(key)
-    todo = [c for c in rows if not c["done"] and c["index"] not in skip and not (skip == set() and c.get("skip"))]
+    """skip is None for the suggestion of the server, otherwise the complete set of chapters to leave out."""
+    about = call("GET", book_path(key, "/chapters"))
+    left = [c for c in about["chapters"] if not c["done"]]
+    todo = [c for c in left if (not c.get("skip") if skip is None else c["index"] not in skip)]
     if not todo:
         print("The book is finished: no open chapters.")
+        if left:
+            print(f"Left out: {', '.join(str(c['index']) for c in left)}. Run 'chapters' to see why.")
         return
     index = todo[0]["index"]
     chapter = call("GET", book_path(key, f"/chapters/{index}"))
+    if chapter["version"] != about["version"]:
+        raise Problem("The text of the book has changed just now. Please run 'next' again.")
     state = call("GET", book_path(key, f"/state?before={index}"))
-    text_file, state_file, entry_file = files(key, index)
-    text_file.write_text(chapter["text"], "utf-8")
-    state_file.write_text(json.dumps(state, ensure_ascii=False, indent=1), "utf-8")
+    text_file, state_file, entry_file = files(key, index, chapter["version"])
+    write_private(text_file, chapter["text"])
+    write_private(state_file, json.dumps(state, ensure_ascii=False, indent=1))
+    write_private(book_folder(key) / "versions.json", json.dumps({**versions(key), str(index): chapter["version"]}))
     print(f"index: {index}\ntitle: {chapter['title']}\ncharacters: {len(chapter['text'])}\n"
           f"state: {state_file}\nchapter: {text_file}\nentry: {entry_file}\nopen after this one: {len(todo) - 1}")
 
@@ -195,7 +235,10 @@ def check(entry, index):
 
 
 def save(key, index):
-    entry_file = files(key, index)[2]
+    version = versions(key).get(str(index))
+    if not version:
+        raise Problem(f"Chapter {index} has not been read on this computer yet. Run 'next' first.")
+    entry_file = files(key, index, version)[2]
     try:
         entry = json.loads(entry_file.read_text("utf-8"))
     except OSError:
@@ -205,8 +248,18 @@ def save(key, index):
     problems = check(entry, index)
     if problems:
         raise Problem("Not saved:\n" + "\n".join(f"- {p}" for p in problems))
-    call("PUT", book_path(key, f"/chapters/{index}/knowledge"), entry)
+    try:
+        call("PUT", book_path(key, f"/chapters/{index}/knowledge"), {**entry, "version": version})
+    except Stale:
+        raise Problem("Not saved. The book has another text on the server now, so this entry may belong to a different chapter. "
+                      f"Run 'next' and read the chapter again. Your draft is still in {entry_file}")
     print(f"Saved chapter {index}: {entry['title']}")
+
+
+def clean(key):
+    folder = book_folder(key)
+    shutil.rmtree(folder)
+    print(f"Deleted {folder}. Entries that were saved are on the server.")
 
 
 def main(argv=None):
@@ -217,10 +270,11 @@ def main(argv=None):
     commands.add_parser("chapters").add_argument("key")
     n = commands.add_parser("next")
     n.add_argument("key")
-    n.add_argument("--skip", default="", help="chapter numbers to leave out, separated by commas; replaces the server's suggestion")
+    n.add_argument("--skip", help="chapter numbers to leave out, separated by commas, or none; replaces the server's suggestion")
     s = commands.add_parser("save")
     s.add_argument("key")
     s.add_argument("index", type=int)
+    commands.add_parser("clean").add_argument("key")
     a = parser.parse_args(argv)
     try:
         if a.command == "setup":
@@ -231,10 +285,12 @@ def main(argv=None):
             chapters(a.key)
         elif a.command == "next":
             try:
-                skip = {int(x) for x in a.skip.split(",") if x.strip()}
+                skip = None if a.skip is None else set() if a.skip.strip() == "none" else {int(x) for x in a.skip.split(",") if x.strip()}
             except ValueError:
-                raise Problem("--skip takes chapter numbers, for example --skip 0,1,2")
+                raise Problem("--skip takes chapter numbers, for example --skip 0,1,2, or the word none")
             next_chapter(a.key, skip)
+        elif a.command == "clean":
+            clean(a.key)
         else:
             save(a.key, a.index)
     except Problem as problem:

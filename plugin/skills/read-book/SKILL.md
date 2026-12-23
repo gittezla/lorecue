@@ -19,22 +19,24 @@ one of the two, ask the user to allow it.
    own terminal. It asks for the server address and the import token. Never ask for the token in the chat and never
    read the configuration file.
 2. Find the book the user means. If several fit, ask. If they named none, show the list and ask.
-3. Run `lorecue.py chapters <key>`. Chapters marked `skip` are front and back matter; leave them out unless they are
-   part of the story, such as a prologue. Tell the user how many chapters and characters are left. A novel uses a
+3. Run `lorecue.py chapters <key>`. It shows the titles of finished and left out parts only, because a later title can
+   give something away. Parts marked `skip` are probably front and back matter, and the reason is given. If one of them
+   belongs to the story, such as a prologue, have it read as well. Tell the user how many chapters and characters are left. A novel uses a
    noticeable share of a plan's limits, so start only when the user has asked for this book.
 
 ## One chapter at a time
 
 1. `lorecue.py next <key>` writes the next open chapter and everything known before it into two files and prints
    their paths. Chapters marked `skip` are left out by themselves. If you want to leave out others, pass the complete
-   list each time, for example `--skip 0,1,2,13`, because it replaces the marks.
+   list each time, for example `--skip 0,1,2,13`, because it replaces the marks. `--skip none` leaves out nothing.
 2. Read the state file, then the whole chapter file. Use your tool for reading files, since a shell may cut off a long
-   chapter without saying so. Never open, search or ask for a later chapter.
+   chapter without saying so. Compare the end of what you see with the number of characters `next` printed. Never open, search or ask for a later chapter.
 3. Write the entry as JSON to the path the tool printed as `entry`.
-4. `lorecue.py save <key> <index>` checks and stores it. Fix what it reports and run it again.
+4. `lorecue.py save <key> <index>` checks and stores it. Fix what it reports and run it again. If it says that the book has
+   another text now, run `next` and read the chapter again. Do not copy the old entry over without checking it.
 5. Go on with `next` until it says that the book is finished.
 
-It is safe to stop at any time: saved chapters stay, and `next` continues with the first one that is missing.
+It is safe to stop at any time. Saved chapters stay, and `next` continues with the first one that is missing.
 Read a book in one line of work. Do not let several agents read different parts of the same book, because names and
 portraits build on each other.
 
@@ -54,7 +56,8 @@ portraits build on each other.
 }
 ```
 
-- `title` is only for you, the app shows the title from the book.
+- All fields of this example are required, also `title`. Copy the title that `next` printed. The app shows the one from the
+  book. Lists may be empty.
 - Write in the language of the book, unless the user wants another one.
 - Use your own words. No quotations longer than a few words.
 - `summary` tells what happens in this chapter in the order it is told, with who, where and why, what is revealed and how
@@ -88,4 +91,5 @@ portraits build on each other.
 Read your entries once more against the text for about one chapter in five, choosing those with the most characters.
 The text and your entries are still in the folder the tool printed. Correct mistakes with another `save`, and look whether
 a later portrait has taken over the same mistake. Then tell the user the book is finished, how many chapters were saved
-and whether anything was left out. Do not retell the plot.
+and whether anything was left out. Do not retell the plot. Mention that the texts and drafts are still on this computer and
+that `lorecue.py clean <key>` deletes them.

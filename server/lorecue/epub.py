@@ -12,9 +12,15 @@ from .words import sentence_spans, utf16
 
 ITALIC, BOLD = 1, 2
 IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}
-MAX_FILE = 40_000_000          # unpacked bytes of one text file
-MAX_TEXT = 200_000_000         # unpacked bytes of all text files together
-MAX_IMAGE = 12_000_000
+# Unpacked bytes. A large novel has about two million characters, so there is plenty of room
+MAX_FILE = 25_000_000          # one text file
+MAX_ABOUT = 8_000_000          # one file that describes the book, such as the table of contents
+MAX_STYLE = 2_000_000          # one stylesheet, larger ones are ignored
+MAX_ALL = 80_000_000           # everything together, apart from images
+MAX_IMAGE, MAX_IMAGES = 12_000_000, 600_000_000        # one image and all of them, further ones are left out
+MAX_SIDE, MAX_AREA = 12_000, 50_000_000                # pixels, a larger image could fill the memory of a phone
+MAX_MEMBERS = 20_000           # files in the archive
+LARGE = "The EPUB is unusually large and was left out."
 
 BLOCK = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "td", "th", "dt", "dd", "section", "article", "body",
          "br", "hr", "tr", "table", "ul", "ol", "dl", "figure", "figcaption", "pre", "aside", "header", "footer", "main", "nav"}
@@ -220,7 +226,7 @@ def _decode(raw):
 
 def _xml(raw):
     # Entity definitions are never needed here and can be used to blow up the memory
-    if re.search(rb"<!ENTITY", raw[:20_000], re.I):
+    if re.search(rb"<!ENTITY", raw.replace(b"\0", b""), re.I):
         raise EpubError("The EPUB contains unusual XML and was left out.")
     try:
         return ET.fromstring(raw)
@@ -234,12 +240,47 @@ def _clean(text):
     return " ".join(text.replace("\u00ad", "").split())
 
 
+class _Files:
+    """The files of the archive. Everything is read here, so that no file and no book gets around the limits."""
+
+    def __init__(self, z):
+        self.z, self.left, self.left_images = z, MAX_ALL, MAX_IMAGES
+        if len(z.infolist()) > MAX_MEMBERS:
+            raise EpubError(LARGE)
+        self.names = set(z.namelist())
+
+    def _bytes(self, name, most):
+        """None if the file is larger. What the archive says about the size is not trusted."""
+        if self.z.getinfo(name).file_size > most:
+            return None
+        with self.z.open(name) as f:
+            raw = f.read(most + 1)
+        return raw if len(raw) <= most else None
+
+    def text(self, name, most=MAX_FILE):
+        raw = self._bytes(name, min(most, self.left))
+        if raw is None:
+            raise EpubError(LARGE)
+        self.left -= len(raw)
+        return raw
+
+    def style(self, name):
+        raw = self._bytes(name, min(MAX_STYLE, self.left))
+        self.left -= len(raw or b"")
+        return raw or b""
+
+    def image(self, name):
+        raw = self._bytes(name, min(MAX_IMAGE, self.left_images))
+        self.left_images -= len(raw or b"")
+        return raw
+
+
 def _check_drm(z, names):
     if "META-INF/sinf.xml" in names or "META-INF/license.lcpl" in names:
         raise DrmError(DRM)
     if "META-INF/encryption.xml" in names:
         try:
-            tree = _xml(z.read("META-INF/encryption.xml"))
+            tree = _xml(z.text("META-INF/encryption.xml", MAX_ABOUT))
         except ET.ParseError:
             raise DrmError(DRM) from None
         for data in tree.findall(".//{*}EncryptedData"):
@@ -255,7 +296,7 @@ def _toc(manifest, read):
             is_nav = "nav" in props.split()
             if is_nav != want_nav or not (is_nav or kind == "application/x-dtbncx+xml"):
                 continue
-            raw = read(href)
+            raw = read(href, MAX_ABOUT)
             if not raw:
                 continue
             try:
@@ -294,7 +335,7 @@ def read_epub(path):
     """
     try:
         with zipfile.ZipFile(path) as z:
-            return _read(z)
+            return _read(_Files(z))
     except EpubError:
         raise
     except PermissionError:
@@ -306,32 +347,23 @@ def read_epub(path):
 
 
 def _read(z):
-    names = set(z.namelist())
+    names = z.names
     _check_drm(z, names)
-    opf_path = _xml(z.read("META-INF/container.xml")).find(".//{*}rootfile").get("full-path")
-    opf, base = _xml(z.read(opf_path)), posixpath.dirname(opf_path)
-    total = 0
+    opf_path = _xml(z.text("META-INF/container.xml", MAX_ABOUT)).find(".//{*}rootfile").get("full-path")
+    opf, base = _xml(z.text(opf_path, MAX_ABOUT)), posixpath.dirname(opf_path)
 
     def full(href):
         return posixpath.normpath(posixpath.join(base, href))
 
-    def read(href):
-        nonlocal total
+    def read(href, most=MAX_FILE):
         name = full(href)
-        if name not in names:
-            return None
-        size = z.getinfo(name).file_size
-        total += size
-        if size > MAX_FILE or total > MAX_TEXT:
-            raise EpubError("The EPUB is unusually large and was left out.")
-        return z.read(name)
+        return z.text(name, most) if name in names else None
 
     manifest = {}
     for item in opf.findall(".//{*}manifest/{*}item"):
         href = posixpath.normpath(urllib.parse.unquote(item.get("href") or ""))
         manifest[item.get("id")] = (href, item.get("media-type") or "", item.get("properties") or "")
-    sheets = [_decode(z.read(n)) for n in sorted(names) if n.lower().endswith(".css") and z.getinfo(n).file_size < 2_000_000]
-    classes = css_classes(sheets)
+    classes = css_classes(_decode(z.style(n)) for n in sorted(names) if n.lower().endswith(".css"))
 
     images, numbers = [], {}
 
@@ -340,10 +372,10 @@ def _read(z):
             name = posixpath.normpath(posixpath.join(folder, urllib.parse.unquote(address.split("#")[0])))
             if name not in numbers:
                 numbers[name] = None
-                if name in names and posixpath.splitext(name)[1].lower() in IMAGE_TYPES and z.getinfo(name).file_size <= MAX_IMAGE:
-                    raw = z.read(name)
+                raw = z.image(name) if name in names and posixpath.splitext(name)[1].lower() in IMAGE_TYPES else None
+                if raw:
                     w, h = image_size(raw)
-                    if w >= 8 and h >= 8:                # no spacer images
+                    if min(w, h) >= 8 and max(w, h) <= MAX_SIDE and w * h <= MAX_AREA:       # no spacer images and no giants
                         numbers[name] = len(images)
                         images.append({"name": name, "w": int(w), "h": int(h), "bytes": len(raw)})
             return numbers[name]
@@ -437,8 +469,9 @@ def read_image(path, name):
     kind = IMAGE_TYPES.get(posixpath.splitext(name)[1].lower())
     try:
         with zipfile.ZipFile(path) as z:
-            if kind and z.getinfo(name).file_size <= MAX_IMAGE:
-                return kind, z.read(name)
-    except (OSError, KeyError, zipfile.BadZipFile, zlib.error, RuntimeError):
+            raw = _Files(z).image(name) if kind else None
+            if raw:
+                return kind, raw
+    except (OSError, KeyError, zipfile.BadZipFile, zlib.error, RuntimeError, EpubError):
         pass
     return None

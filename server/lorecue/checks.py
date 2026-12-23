@@ -1,7 +1,7 @@
 """Checks one chapter of knowledge before it is stored, whoever wrote it. The length limits are the ones of the plugin."""
 import re
 
-from .words import fold, words
+from .words import fold, proper_names, words
 
 KINDS = ("place", "group", "object", "event", "concept")
 LIMITS = {"summary": 4000, "role": 200, "events": 1500, "portrait": 1200, "term": 800, "relation": 500, "name": 120, "kind": 80}
@@ -19,6 +19,9 @@ class Known:
     def __init__(self, chapter="", so_far="", later="", characters=()):
         self.chapter = " " + " ".join(words(chapter)) + " "
         self.so_far, self.later = set(words(so_far)), set(words(later))
+        self.later_names = proper_names(later) - self.so_far
+        # In German every noun has a capital letter. Then a term in own words looks like a name, and only people are checked by parts
+        self.all_nouns = len(self.later_names) > 0.2 * len(self.later)
         self.main, self.alias = {}, {}
         for c in characters:
             self.main[fold(c["name"])] = c["name"]
@@ -26,10 +29,12 @@ class Known:
             for a in c.get("aliases") or []:
                 self.alias.setdefault(fold(a), c["name"])
 
-    def too_early(self, name):
-        """A name that is not in the text so far but in the text to come gives something away."""
+    def too_early(self, name, person=True):
+        """A name that is not in the text so far but in the text to come gives something away. One part is enough, such as the
+        family name of somebody who has only been called by the first name. A name that is nowhere in the book is not noticed."""
         w = [x for x in words(name) if len(x) > 2]
-        return bool(w) and not any(x in self.so_far for x in w) and all(x in self.later for x in w)
+        parts = self.later_names if person or not self.all_nouns else ()
+        return any(x in parts for x in w) or bool(w) and not any(x in self.so_far for x in w) and all(x in self.later for x in w)
 
 
 def canonical(entry, known):
@@ -89,8 +94,9 @@ def check(entry, index, known):
         text(place, f"The name of a {what}", name, LIMITS["name"])
         if not isinstance(name, str) or not name.strip():
             return None
-        if known.too_early(name):
-            out.append((place, f"The name {name} does not occur in the book up to this chapter"))
+        early = "does not occur in the book up to this chapter, or a part of it does not"
+        if known.too_early(name, what == "character"):
+            out.append((place, f"The name {name} {early}"))
         aliases = row.get("aliases", [])
         if not isinstance(aliases, list) or any(not isinstance(a, str) or not a.strip() or len(a) > LIMITS["name"] for a in aliases):
             out.append((place, f"The aliases of {name} must be a list of names with at most {LIMITS['name']} characters"))
@@ -98,8 +104,8 @@ def check(entry, index, known):
             out.append((place, f"{name} has more than {MANY['aliases']} aliases"))
         else:
             for a in aliases:
-                if known.too_early(a):
-                    out.append((place, f"The alias {a} of {name} does not occur in the book up to this chapter"))
+                if known.too_early(a, what == "character"):
+                    out.append((place, f"The alias {a} of {name} {early}"))
         return name
 
     def rows(field):

@@ -66,24 +66,22 @@ class Knowledge:
     def entries(self, key):
         """[entry with from and until] for the current text, in order.
 
-        An entry belongs to the text of its chapter. If a new EPUB moves a chapter, its entry moves along, and entries of
-        chapters whose text has changed are left out until they are written again.
+        An entry belongs to the text of its chapter and to the story before it, because it takes for granted what the reader
+        knows by then. If a new EPUB changes, adds or moves a chapter, the entries from there on are left out until they are
+        written again. New front matter and new audio times change nothing.
         """
         meta = self.library.ready(key)
         stored = read_json(self._path(key)) if meta else None
         if not stored:
             return []
-        chapters, places = meta["chapters"], {}
-        for i, c in enumerate(chapters):
-            places.setdefault(c["hash"], []).append(i)
-        out = {}
+        chapters, out = meta["chapters"], {}
         for row in stored["entries"]:
+            same = [i for i, c in enumerate(chapters) if c["hash"] == row["hash"] and c["past"] == row.get("past")]
             i = row["entry"]["index"]
-            if not (i < len(chapters) and chapters[i]["hash"] == row["hash"]):
-                found = places.get(row["hash"], [])
-                if len(found) != 1:
+            if i not in same:
+                if len(same) != 1:
                     continue
-                i = found[0]
+                i = same[0]
             c, e = chapters[i], row["entry"]
             out[i] = {"index": i, "title": e["title"], "from": c["from"], "until": c["until"],
                       **{k: e[k] for k in ("summary", "characters", "terms", "relations")}}
@@ -156,7 +154,8 @@ class Knowledge:
             if len(current) < len(stored["entries"]):        # some chapters have another text now
                 write_json(self._path(key).with_name("knowledge.old.json"), stored)
             current[index] = clean
-            stored["entries"] = [{"hash": meta["chapters"][i]["hash"], "entry": current[i]} for i in sorted(current)]
+            stored["entries"] = [{"hash": meta["chapters"][i]["hash"], "past": meta["chapters"][i]["past"], "entry": current[i]}
+                                 for i in sorted(current)]
             stored.update(language=language or stored.get("language") or self.settings.get("language") or meta["language"],
                           madeWith=WRITERS[writer], model=model, createdAt=now_iso())
             write_json(self._path(key), stored)

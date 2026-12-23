@@ -20,6 +20,24 @@ def words(text):
     return _WORD.findall(fold(text))
 
 
+def proper_names(text):
+    """Folded words that are always written with a capital letter and not only at the beginning of a sentence."""
+    small, large = set(), set()
+    for m in _WORD.finditer(_APOSTROPHES.sub("", text)):
+        word = m.group()
+        if not word[0].isupper():
+            small.add(fold(word))
+        elif len(word) > 2 and m.start() > 1 and text_goes_on(m.string, m.start()):
+            large.add(fold(word))
+    return large - small
+
+
+def text_goes_on(text, start):
+    """Whether a word stands in the middle of a sentence, which means after a small letter, a number or a comma."""
+    before = text[max(0, start - 3):start].rstrip()
+    return bool(before) and (before[-1].isalnum() or before[-1] == ",")
+
+
 # ---------------------------------------------------------------- sentences
 
 _END = re.compile(r"([.!?…]+)([»«\"”“’')\]]*)(\s+)")

@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import stat
 import tempfile
 import threading
 import unittest
@@ -21,7 +22,7 @@ ENTRY = {"index": 1, "title": "Story of the Door", "summary": "Two friends pass 
 
 
 class Fake(BaseHTTPRequestHandler):
-    seen, done = [], set()
+    seen, done, version = [], set(), "1"
 
     def answer(self, code, body, headers=()):
         raw = json.dumps(body).encode()
@@ -41,17 +42,20 @@ class Fake(BaseHTTPRequestHandler):
         if self.path == "/v1/books/moved/chapters":
             return self.answer(302, {}, [("Location", "/v1/elsewhere")])
         if self.path == "/v1/books/abc/chapters":
-            return self.answer(200, {"version": "1", "chapters": [
-                {"index": i, "title": t, "from": i, "until": i + 1, "characters": 10, "done": i in Fake.done, "skip": i == 0}
+            return self.answer(200, {"version": Fake.version, "chapters": [
+                {"index": i, "title": t, "from": i, "until": i + 1, "characters": 10, "done": i in Fake.done, "skip": i == 0,
+                 "reason": "" if i else "front or back matter"}
                 for i, t in enumerate(("Title page", "Story of the Door", "Search for Mr. Hyde"))]})
         if self.path.startswith("/v1/books/abc/chapters/"):
-            return self.answer(200, {"index": 1, "title": "Story of the Door", "version": "1", "text": "Mr. Utterson the lawyer …"})
+            return self.answer(200, {"index": 1, "title": "Story of the Door", "version": Fake.version, "text": "Mr. Utterson the lawyer …"})
         if self.path.startswith("/v1/books/abc/state"):
             return self.answer(200, {"characters": [], "terms": [], "relations": [], "summaries": []})
         self.answer(404, {"error": "not_found", "message": "No such book."})
 
     def do_PUT(self):
         entry = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if entry.pop("version", None) != Fake.version:
+            return self.answer(409, {"error": "stale", "message": "The text of this book has changed."})
         if entry["title"] == "refuse":
             return self.answer(400, {"error": "bad_request", "message": "The entry breaks the rules.", "problems": ["title does not match"]})
         Fake.done.add(entry["index"])
@@ -63,7 +67,7 @@ class Fake(BaseHTTPRequestHandler):
 
 class ClientTest(unittest.TestCase):
     def setUp(self):
-        Fake.seen, Fake.done = [], set()
+        Fake.seen, Fake.done, Fake.version = [], set(), "1"
         self.server = HTTPServer(("127.0.0.1", 0), Fake)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.folder = tempfile.TemporaryDirectory()
@@ -85,7 +89,8 @@ class ClientTest(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def entry(self, **changes):
-        lorecue.files("abc", 1)[2].write_text(json.dumps({**ENTRY, **changes}), "utf-8")
+        self.run_tool("next", "abc", "--skip", "0")
+        lorecue.files("abc", 1, Fake.version)[2].write_text(json.dumps({**ENTRY, **changes}), "utf-8")
 
     def test_books(self):
         self.assertIn("abc  Jekyll and Hyde (R. L. Stevenson), read along, no knowledge", self.run_tool("books")[1])
@@ -114,13 +119,54 @@ class ClientTest(unittest.TestCase):
 
     def test_save_then_next_moves_on_until_finished(self):
         self.entry()
-        self.assertEqual(0, self.run_tool("save", "abc", "1")[0])
+        self.assertEqual((0, ""), self.run_tool("save", "abc", "1")[::2])
         self.assertIn("index: 2", self.run_tool("next", "abc")[1])
         Fake.done.add(2)
         self.assertIn("finished", self.run_tool("next", "abc")[1])
 
     def test_own_skip_list_replaces_the_suggestion(self):
         self.assertIn("index: 0", self.run_tool("next", "abc", "--skip", "1")[1])
+        self.assertIn("index: 0", self.run_tool("next", "abc", "--skip", "none")[1])
+        self.assertIn("index: 0", self.run_tool("next", "abc", "--skip", "")[1])
+        self.assertEqual(1, self.run_tool("next", "abc", "--skip", "one")[0])
+
+    def test_a_finished_book_names_what_was_left_out(self):
+        Fake.done.update((1, 2))
+        self.assertIn("Left out: 0.", self.run_tool("next", "abc")[1])
+
+    def test_titles_of_later_chapters_are_not_shown(self):
+        Fake.done.add(1)
+        out = self.run_tool("chapters", "abc")[1]
+        self.assertIn("Title page (front or back matter)", out)
+        self.assertIn("Story of the Door", out)
+        self.assertNotIn("Search for Mr. Hyde", out)
+
+    def test_an_entry_never_moves_to_another_text(self):
+        self.entry()
+        Fake.version = "2"
+        code, _, err = self.run_tool("save", "abc", "1")
+        self.assertEqual(1, code)
+        self.assertIn("draft is still in", err)
+        self.run_tool("next", "abc")
+        self.assertIn("There is no entry yet", self.run_tool("save", "abc", "1")[2])
+        self.assertEqual(set(), Fake.done)
+
+    def test_save_needs_a_chapter_that_was_read_here(self):
+        self.assertIn("Run 'next' first", self.run_tool("save", "abc", "1")[2])
+
+    def test_nobody_else_can_read_the_files(self):
+        self.entry()
+        for path in lorecue.WORK.rglob("*"):
+            if path.name.endswith(".entry.json"):               # written by the agent, the folder protects it
+                continue
+            self.assertEqual(0o700 if path.is_dir() else 0o600, stat.S_IMODE(path.stat().st_mode), path)
+
+    def test_clean_deletes_only_this_book(self):
+        self.entry()
+        other = lorecue.book_folder("other")
+        self.assertEqual(0, self.run_tool("clean", "abc")[0])
+        self.assertEqual([other.name], [p.name for p in other.parent.iterdir()])
+        self.assertEqual(1, self.run_tool("clean", "../x")[0])
 
     def test_bad_entries_are_not_sent(self):
         for changes in ({"index": 2}, {"summary": ""}, {"summary": "x" * 4001}, {"characters": "none"},

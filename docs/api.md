@@ -7,8 +7,9 @@ text and the book knowledge. Everything below is the Lorecue server. JSON, UTF-8
 
 Every call except `/ping` carries `Authorization: Bearer <Audiobookshelf access token>`. The server asks Audiobookshelf (`GET /api/me`)
 whether the token is valid and caches a yes for ten minutes. It has no accounts of its own. Users only see books
-that Audiobookshelf lets them see. The setup page and the write calls of the knowledge API need an Audiobookshelf
-admin or the server's own import token, which is described below.
+that Audiobookshelf lets them see. The setup page needs an Audiobookshelf admin. The calls for making knowledge need an
+admin or the server's own import token, which is described below. Whether somebody is still an admin is asked again after a
+minute, and always before something that costs money.
 
 ## Errors
 
@@ -37,7 +38,7 @@ Trouble with the key of an AI provider is never a 401, because the app would tak
 | `GET /v1/books/{key}/text` | Text |
 | `GET /v1/books/{key}/images/{n}` | image file |
 | `GET /v1/books/{key}/knowledge` | Knowledge, 404 if there is none |
-| `POST /v1/books/{key}/ask` | body `{"question","sentence" or "time","version","history":[{"question","answer"}]}` → `{"answer","chapter"}` |
+| `POST /v1/books/{key}/ask` | body `{"question","until","version","history":[{"question","answer","until"}]}` → `{"answer","chapter"}` |
 | `GET /v1/backup` / `POST /v1/backup` | bookmarks, reading positions and chats of this user, `{"device","data"}`, one version a day, 14 days |
 
 A book is `{"key","itemId","ebookItemId","title","author","timed":bool,"version","knowledgeVersion","sentences","size","images","imageBytes"}`.
@@ -47,8 +48,11 @@ when the audio times arrive. Knowledge survives the second case. If audiobook an
 Audiobookshelf, they appear here as one book with the id of the audiobook. `ebookItemId` is the other item then and empty otherwise. A user
 must be allowed to see both.
 
-In the answer to `ask`, `chapter` is the title of the chapter the reader is in. A part of the history may carry the
-`sentence` at which it was asked. The server drops parts that were asked further on in the book. Saving a backup answers
+In `ask`, `until` is the number of sentences the reader knows. The first `until` sentences may go to the provider, and the
+sentence with that number may not. At 0 nothing is known yet and the server refuses the question. At the number of all
+sentences the book is finished. While a sentence is being spoken it does not count yet. Each part of the history carries
+the `until` it was asked at, and the server drops parts that were asked further on in the book or do not say where. In the
+answer, `chapter` is the title of the chapter of the last known sentence. Saving a backup answers
 `{"saved": true}`, and reading one is a 404 as long as there is none.
 
 A text is `{"format":1,"key","itemId","title","version","duration","chapters":[{"title","paragraph"}],"images":[{"w","h"}],
@@ -83,8 +87,10 @@ One JSON file per book, the same whether it was made with an API key or by a cod
 ```
 
 - `from` is the first sentence of the chapter, `until` the first sentence after it. The server fills both from `index`.
-- This is the spoiler rule. A chapter entry only contains what is known at the end of that chapter. The app shows an entry
-  only when the reader has passed `until`. `ask` sends the AI provider nothing behind the reader's position.
+- This is the spoiler rule. A chapter entry is written from the text up to the end of that chapter. The app gets all entries
+  and shows one only when the reader knows `until` sentences. `ask` sends the AI provider nothing behind the reader's position.
+- An entry belongs to the text of its chapter and to the chapters before it. If a new EPUB changes one of them, the entries
+  from there on are left out of the answer until they are written again.
 - `kind` of a term is one of `place`, `group`, `object`, `event`, `concept`.
 - If a character lists the name of another one in `aliases`, the two are one person from that chapter on. `state` then moves
   earlier relations to the remaining name and leaves out the one between the two.
@@ -96,18 +102,19 @@ One JSON file per book, the same whether it was made with an API key or by a cod
 
 | Call | What |
 | --- | --- |
-| `GET /v1/books/{key}/chapters` | `{"version","chapters":[{"index","title","from","until","characters":<text length>,"done":bool,"skip":bool}]}`; `skip` suggests front and back matter |
+| `GET /v1/books/{key}/chapters` | `{"version","chapters":[{"index","title","from","until","characters":<text length>,"done":bool,"skip":bool,"reason"}]}`. `skip` suggests leaving a part out, and `reason` says why |
 | `GET /v1/books/{key}/chapters/{index}` | `{"index","title","version","text"}` |
 | `GET /v1/books/{key}/state?before={index}` | `{"before","characters","terms","relations","summaries"}`, everything known before that chapter |
-| `PUT /v1/books/{key}/chapters/{index}/knowledge` | one chapter entry without `from` and `until`. `version`, `model` and `language` may be added |
-| `GET /v1/jobs`, `POST /v1/jobs` `{"key","budget"}`, `DELETE /v1/jobs/{id}` | reading a book with the configured API key: estimate, progress, cost so far, stop |
-| `GET /v1/jobs/estimate?key=…` | `{"inputTokens","outputTokens","usd","model","note"}` |
+| `PUT /v1/books/{key}/chapters/{index}/knowledge` | one chapter entry without `from` and `until`, and the `version` of the text it was written for. `model` and `language` may be added. If the text has changed since, the answer is `stale` |
 
 These need an admin's token or `Authorization: Bearer <import token>`. The import token is made by the server at first
-start, shown on the setup page, and meant for the skill for coding agents. It sees all books, but it cannot ask questions or read backups.
+start, shown on the setup page, and meant for the skill for coding agents. It sees the texts of all books and can replace
+their knowledge. It cannot ask questions, read backups or use any of the calls below.
 
-The server refuses an entry with a name that has not come up in the text yet, a copied passage of 25 words or more, a
-relation to an unknown character, an unknown field or a text that is too long. It uses its own chapter titles.
+The server refuses an entry with a copied passage of 25 words or more, a relation to an unknown character, an unknown field
+or a text that is too long. It also refuses the name of a character, alias or term if a part of it is a name that only comes
+up later in the book. Names that are nowhere in the book are not noticed, and neither are hints in the texts themselves. The
+server uses its own chapter titles.
 
 | Field | Longest |
 | --- | --- |
@@ -118,6 +125,17 @@ relation to an unknown character, an unknown field or a text that is too long. I
 | `text` of a relation | 500 |
 | `role` | 200 |
 | names | 120 |
+
+Reading a book with the configured API key costs money, so these calls need an admin's token.
+
+| Call | What |
+| --- | --- |
+| `GET /v1/jobs/estimate?key=…` | `{"inputTokens","outputTokens","usd","model","note","leftOut":[{"index","title","characters","reason"}]}` |
+| `POST /v1/jobs` | body `{"key","budget","include":[index]}`. `include` names parts from `leftOut` that should be read as well |
+| `GET /v1/jobs` | progress and cost so far |
+| `DELETE /v1/jobs/{id}` | stop |
+
+A budget rests on a cautious estimate of the tokens and is not a guarantee.
 
 Models without a known price have `"usd": null` in the estimate. A job for them takes `budgetTokens` instead of `budget`.
 Knowledge made through a custom address is marked `"madeWith": "openai"`.
