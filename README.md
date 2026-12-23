@@ -27,6 +27,9 @@ app is free, comes as an APK from the [releases page](../../releases/latest), an
 You can start with the first row and add the rest later. Without the Lorecue server the app is a normal audiobook player
 with chapters, downloads, sleep timer, Android Auto and progress that syncs with Audiobookshelf.
 
+In the reader you choose font, size, spacing, margins and page colour, and save a combination you like as a theme. The
+settings of the app can download the texts of all books at once, so that you can read without a connection.
+
 Your position is saved on the phone first and sent to Audiobookshelf when the server can be reached. What you heard
 without a connection is not replaced by an older position from the server. If you also listened on another device in the
 meantime, the app shows both positions and asks where you want to go on.

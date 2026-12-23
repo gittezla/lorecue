@@ -3,15 +3,20 @@ package io.github.gittezla.lorecue.ui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
+import android.text.InputFilter
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import io.github.gittezla.lorecue.R
 import io.github.gittezla.lorecue.data.ReaderLook
+import io.github.gittezla.lorecue.data.ReadyTheme
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -63,6 +68,7 @@ internal class ReaderSettings(
             when (tab) {
                 0 -> textTab()
                 1 -> pageTab()
+                2 -> themesTab()
                 else -> readingTab()
             }
         })
@@ -223,6 +229,56 @@ internal class ReaderSettings(
         onOff(R.string.look_indent, { look.indent }, { look.indent = it })
     }
 
+    // ---- Themes ----
+
+    private fun LinearLayout.themesTab() {
+        choice(
+            R.string.look_ready_themes, READY.map { (theme, label) -> label to theme.name },
+            { ReadyTheme.entries.firstOrNull { it.on(look.theme) == look.theme }?.name.orEmpty() }, { look.theme = ReadyTheme.valueOf(it).on(look.theme) },
+        )
+        add(ctx.text(ctx.getString(R.string.look_ready_themes_hint), Type.SMALL, R.color.ink_muted), top = 2)
+        val own = look.ownThemes()
+        caption(R.string.look_own_themes)
+        for ((name, theme) in own) add(ctx.row {
+            val chip = ctx.chip(name) {
+                look.theme = theme
+                changed()
+            }
+            updates += { chip.choose(look.theme == theme) }
+            // The chip only takes the width of its name, a long name leaves room for the button
+            add(ctx.row { add(chip, WRAP, ctx.dp(TOUCH)) }, 0, WRAP, weight = 1f, end = 8)
+            add(ctx.iconButton(R.drawable.ic_close, ctx.getString(R.string.look_delete_theme, name), color = R.color.ink_muted) {
+                look.deleteTheme(name)
+                rebuild()
+            }, ctx.dp(TOUCH), ctx.dp(TOUCH))
+        })
+        if (own.isEmpty()) add(ctx.text(ctx.getString(R.string.look_own_themes_hint), Type.SMALL, R.color.ink_muted), top = 2)
+        add(ctx.button(ctx.getString(R.string.look_save_theme)) { nameTheme(own.map { it.first }) }, WRAP, top = 10)
+    }
+
+    /** Asks for the name of a new theme. */
+    private fun nameTheme(taken: List<String>) {
+        val proposal = generateSequence(1) { it + 1 }.map { ctx.getString(R.string.look_theme_name, it) }.first { it !in taken }
+        val field = ctx.field(ctx.getString(R.string.look_name), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES).apply {
+            helperText = ctx.getString(R.string.look_name_hint)
+            editText?.filters = arrayOf(InputFilter.LengthFilter(NAME_MAX))
+            editText?.setText(proposal)
+            editText?.setSelectAllOnFocus(true)
+        }
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.look_save_theme)
+            .setView(FrameLayout(ctx).apply {
+                pad(24, 8)
+                addView(field)
+            })
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.save) { _, _ ->
+                look.saveTheme(field.editText?.text?.toString()?.trim().orEmpty().ifEmpty { proposal })
+                rebuild()
+            }
+            .show()
+    }
+
     // ---- Reading ----
 
     private fun LinearLayout.readingTab() {
@@ -246,7 +302,12 @@ internal class ReaderSettings(
     }
 
     private companion object {
-        val TABS = listOf(R.string.look_tab_text, R.string.look_tab_page, R.string.look_tab_reading)
+        val TABS = listOf(R.string.look_tab_text, R.string.look_tab_page, R.string.look_tab_themes, R.string.look_tab_reading)
+        val READY = listOf(
+            ReadyTheme.COMPACT to R.string.theme_compact, ReadyTheme.STANDARD to R.string.theme_standard,
+            ReadyTheme.LARGE to R.string.theme_large, ReadyTheme.EXTRA_LARGE to R.string.theme_extra_large,
+        )
+        const val NAME_MAX = 30
         val WEIGHTS = listOf(R.string.weight_light, R.string.weight_regular, R.string.weight_medium, R.string.weight_semibold, R.string.weight_bold)
     }
 }

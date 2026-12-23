@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import io.github.gittezla.lorecue.core.ApiException
+import io.github.gittezla.lorecue.core.AuthException
 import io.github.gittezla.lorecue.core.Backup
 import io.github.gittezla.lorecue.core.BackupBook
 import io.github.gittezla.lorecue.core.BackupRules
@@ -29,6 +30,7 @@ import java.io.File
 import java.io.IOException
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import kotlin.math.roundToInt
 
 /** Reads the answers of the Lorecue server, see docs/api.md. */
 object ReadJson {
@@ -312,20 +314,44 @@ class ReadStore(
 
     private fun unzip(file: File): String = GZIPInputStream(file.inputStream()).use { it.readBytes().toString(Charsets.UTF_8) }
 
-    /** Fetches text, images and knowledge if they are missing or out of date. Blocks, failures stay quiet. */
-    fun prefetch(key: String) {
-        val e = entries[key] ?: return
-        if (!cached(key) || !current(key)) runCatching { save(key, fetchBook(key, e.version), e.version) }
-        if (cached(key) && current(key)) for (i in 0 until e.images) {
-            // If the server does not answer, one attempt is enough. A single missing image does not hold up the others
-            try {
-                fetchImage(key, i)
-            } catch (_: ApiException) {
-            } catch (_: IOException) {
-                return
-            }
+    /**
+     * Fetches text, images and knowledge if they are missing or out of date. Blocks, failures stay quiet. Returns false
+     * if there is no point in asking for more right now, because the server does not answer or nobody is signed in.
+     */
+    fun prefetch(key: String): Boolean {
+        val e = entries[key] ?: return true
+        if (!cached(key) || !current(key)) {
+            if (!attempt { fetchBook(key, e.version).let { json -> ifListed(key) { save(key, json, e.version) } } }) return false
         }
-        fetchLore(key)
+        if (cached(key) && current(key)) for (i in 0 until e.images) {
+            if (!attempt { fetchImage(key, i) }) return false
+            // The texts were removed in the meantime, and this image came too late for that
+            if (key !in entries) imageFile(key, i).delete()
+        }
+        return fetchLore(key)
+    }
+
+    /** A single missing text or image does not hold up the others, a server that is gone does. */
+    private fun attempt(work: () -> Unit): Boolean = try {
+        work()
+        true
+    } catch (_: AuthException) {
+        false
+    } catch (_: ApiException) {
+        true
+    } catch (_: IOException) {
+        false
+    } catch (_: Exception) {
+        true
+    }
+
+    /** Stores what was fetched, unless the user signed out or removed the server while it was on its way. */
+    private fun ifListed(key: String, store: () -> Unit) = synchronized(texts) { if (key in entries) store() }
+
+    /** The texts that are not completely on the phone, with roughly the bytes still to fetch. */
+    fun missing(): List<Pair<ReadEntry, Long>> = all().filter { !complete(it.key) }.map { e ->
+        val text = cached(e.key) && current(e.key)
+        e to (if (text) 0 else e.size) + (if (text && imagesCached(e.key)) 0 else e.imageBytes)
     }
 
     // ---- Book knowledge ----
@@ -339,11 +365,12 @@ class ReadStore(
         return wanted.isEmpty() || (loreFile(key).length() > 0 && runCatching { loreVersionFile(key).readText() }.getOrNull() == wanted)
     }
 
-    private fun fetchLore(key: String) {
+    /** Returns the same as [prefetch]. */
+    private fun fetchLore(key: String): Boolean {
         val wanted = entries[key]?.knowledge.orEmpty()
         // New knowledge does not fit an old text, its chapters end at other sentences
-        if (wanted.isEmpty() || loreCurrent(key) || !current(key)) return
-        runCatching { saveLore(key, loreSource(key), wanted) }
+        if (wanted.isEmpty() || loreCurrent(key) || !current(key)) return true
+        return attempt { loreSource(key).let { json -> ifListed(key) { saveLore(key, json, wanted) } } }
     }
 
     internal fun saveLore(key: String, json: ByteArray, version: String) {
@@ -572,6 +599,19 @@ class ReadStore(
     }
 }
 
+/** What a theme of the reader keeps. The line spacing counts in hundredths, so that two looks can be compared. */
+data class ReaderTheme(
+    val font: String, val fontSp: Int, val weight: Int, val spacing: Int, val margin: Int,
+    val justify: Boolean, val hyphens: Boolean, val indent: Boolean, val page: String,
+)
+
+/** Ready-made themes. They change the size of things, and leave the font and the page colour alone. */
+enum class ReadyTheme(private val fontSp: Int, private val weight: Int, private val spacing: Int, private val margin: Int) {
+    COMPACT(15, 400, 130, 16), STANDARD(18, 400, 150, 24), LARGE(23, 400, 155, 24), EXTRA_LARGE(29, 500, 160, 16);
+
+    fun on(theme: ReaderTheme) = theme.copy(fontSp = fontSp, weight = weight, spacing = spacing, margin = margin)
+}
+
 /** How the reader looks and behaves. */
 class ReaderLook(private val sp: SharedPreferences, /** The file of a font the user added. */ val ownFontFile: File) {
     /** Text size in sp. */
@@ -661,6 +701,55 @@ class ReaderLook(private val sp: SharedPreferences, /** The file of a font the u
     var fullPageHintShown: Boolean
         get() = sp.getBoolean("fullPageHint", false)
         set(value) = sp.edit { putBoolean("fullPageHint", value) }
+
+    // ---- Themes ----
+
+    /** The part of the look that a theme keeps, to read and to set. */
+    var theme: ReaderTheme
+        get() = ReaderTheme(font, fontSp, weight, (spacing * 100).roundToInt(), margin, justify, hyphens, indent, page)
+        set(value) {
+            font = value.font
+            fontSp = value.fontSp
+            weight = value.weight
+            spacing = value.spacing / 100f
+            margin = value.margin
+            justify = value.justify
+            hyphens = value.hyphens
+            indent = value.indent
+            page = value.page
+        }
+
+    /** The user's own themes by name, in the order they were saved. A broken entry is left out. */
+    fun ownThemes(): List<Pair<String, ReaderTheme>> {
+        val a = runCatching { JSONArray(sp.getString("themes", "[]")) }.getOrDefault(JSONArray())
+        return (0 until a.length()).mapNotNull { i ->
+            runCatching {
+                a.getJSONObject(i).let { o ->
+                    o.getString("name") to ReaderTheme(
+                        o.getString("font"), o.getInt("fontSp"), o.getInt("weight"), o.getInt("spacing"), o.getInt("margin"),
+                        o.getBoolean("justify"), o.getBoolean("hyphens"), o.getBoolean("indent"), o.getString("page"),
+                    )
+                }
+            }.getOrNull()
+        }
+    }
+
+    /** Keeps the present look under a name. A theme with this name is replaced and stays in its place. */
+    fun saveTheme(name: String) {
+        val old = ownThemes()
+        writeThemes(if (old.any { it.first == name }) old.map { if (it.first == name) name to theme else it } else old + (name to theme))
+    }
+
+    fun deleteTheme(name: String) = writeThemes(ownThemes().filter { it.first != name })
+
+    private fun writeThemes(list: List<Pair<String, ReaderTheme>>) = sp.edit {
+        putString("themes", JSONArray().apply {
+            for ((name, t) in list) put(
+                JSONObject().put("name", name).put("font", t.font).put("fontSp", t.fontSp).put("weight", t.weight).put("spacing", t.spacing).put("margin", t.margin)
+                    .put("justify", t.justify).put("hyphens", t.hyphens).put("indent", t.indent).put("page", t.page),
+            )
+        }.toString())
+    }
 
     companion object {
         const val FONT_MIN = 11

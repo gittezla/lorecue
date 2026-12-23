@@ -22,6 +22,7 @@ import io.github.gittezla.lorecue.data.Db
 import io.github.gittezla.lorecue.data.Prefs
 import io.github.gittezla.lorecue.data.ReadStore
 import io.github.gittezla.lorecue.data.ServerBackup
+import io.github.gittezla.lorecue.data.TextLoader
 import io.github.gittezla.lorecue.data.TokenVault
 import io.github.gittezla.lorecue.download.Downloads
 import io.github.gittezla.lorecue.net.AbsApi
@@ -50,6 +51,9 @@ class Lorecue private constructor(val app: Context) {
     val lore = LoreApi({ prefs.loreUrl }, api)
 
     val read = ReadStore(app, { lore.books() }, { lore.book(it) }, { key, index -> lore.image(key, index) }, { lore.knowledge(it) }) { prefs.canAsk = it }
+
+    /** Fetches the texts of all books when the user asks for it. */
+    val texts = TextLoader(read, { downloads.usable() }, { work -> Thread(work, "lorecue-texts").start() }, { main.post(it) })
 
     val chat = BookChat(read, { key, body -> lore.ask(key, body) }, { work -> Thread(work, "lorecue-ask").start() }, { main.post(it) })
 
@@ -177,6 +181,7 @@ class Lorecue private constructor(val app: Context) {
     fun setLoreServer(address: String) {
         if (address == prefs.loreUrl) return
         chat.reset()
+        texts.stop()
         read.clearTexts()
         backup.reset()
         prefs.loreUrl = address
@@ -203,6 +208,7 @@ class Lorecue private constructor(val app: Context) {
     /** Deletes everything that belongs to the previous account. The addresses stay for the next sign-in. Blocks. */
     fun wipeAccount() {
         chat.reset()
+        texts.stop()
         downloads.deleteAll()
         db.wipe()
         covers.clear()

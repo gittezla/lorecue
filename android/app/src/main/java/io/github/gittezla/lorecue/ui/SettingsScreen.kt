@@ -3,12 +3,14 @@ package io.github.gittezla.lorecue.ui
 import android.text.format.Formatter
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.isEmpty
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.gittezla.lorecue.MainActivity
 import io.github.gittezla.lorecue.R
 import io.github.gittezla.lorecue.data.ServerBackup
+import io.github.gittezla.lorecue.data.TextLoader
 import io.github.gittezla.lorecue.data.Theme
 import io.github.gittezla.lorecue.net.Address
 import io.github.gittezla.lorecue.playback.PlaybackService
@@ -20,23 +22,74 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
     private val page = Page(ctx)
     private var used = ""
 
+    /** How many texts are missing on the phone and how large they are, null before that was counted. */
+    private var missing: Pair<Int, Long>? = null
+    private var textsRow: View? = null
+    private val onTexts: (TextLoader.End?) -> Unit = { showTexts(it) }
+
     override val view: View = ctx.column {
         add(ctx.topBar(s(R.string.settings), { host.onBack() }))
         add(page, MATCH, 0, weight = 1f)
     }
 
     override fun onShow() {
+        lorecue.texts.listeners.addIfAbsent(onTexts)
         render()
         measure()
+    }
+
+    override fun onHide() {
+        lorecue.texts.listeners -= onTexts
     }
 
     override fun onStatusChanged() = render()
 
     override fun onDataChanged() = measure()
 
-    private fun measure() = host.background({ lorecue.downloads.usedBytes() + lorecue.read.usedBytes() }) {
-        used = Formatter.formatShortFileSize(ctx, it)
+    private fun measure() = host.background({
+        lorecue.downloads.usedBytes() + lorecue.read.usedBytes() to lorecue.read.missing().let { list -> list.size to list.sumOf { it.second } }
+    }) { (bytes, open) ->
+        used = Formatter.formatShortFileSize(ctx, bytes)
+        missing = open
         render()
+    }
+
+    // ---- The texts of all books ----
+
+    /** While texts are fetched only the line with the numbers changes, so that a tap on the row is not lost. */
+    private fun showTexts(end: TextLoader.End?) {
+        val line = textsRow?.findViewById<TextView>(android.R.id.text2)
+        if (end == null && line != null && lorecue.texts.progress != null) line.text = textsProgress() else render()
+        if (end == null) return
+        measure()
+        host.toast(
+            when (end) {
+                TextLoader.End.DONE -> R.string.texts_done
+                TextLoader.End.INCOMPLETE -> R.string.texts_incomplete
+                TextLoader.End.OFFLINE -> R.string.texts_offline
+                TextLoader.End.NO_SPACE -> R.string.texts_no_space
+            },
+        )
+    }
+
+    private fun textsProgress(): String {
+        val now = lorecue.texts.progress
+        return if (now == null || now.total == 0) s(R.string.texts_starting) else s(R.string.texts_progress, now.done, now.total)
+    }
+
+    private fun textsRow(): View? {
+        if (lorecue.texts.progress != null) return ctx.item(s(R.string.texts_running), textsProgress(), value = s(R.string.texts_stop)) {
+            lorecue.texts.stop()
+            render()
+            measure()
+        }
+        val (count, bytes) = missing ?: return null
+        if (count == 0) return if (lorecue.read.all().isEmpty()) null else ctx.item(s(R.string.texts_all), s(R.string.texts_all_hint))
+        val books = n(R.plurals.books, count)
+        return ctx.item(s(R.string.texts_load), if (bytes > 0) s(R.string.texts_load_size, books, Formatter.formatShortFileSize(ctx, bytes)) else books) {
+            lorecue.texts.start()
+            render()
+        }
     }
 
     private fun LinearLayout.section(title: Int, vararg rows: View) {
@@ -74,11 +127,12 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
                 ctx.item(s(R.string.skip_back_by), value = n(R.plurals.seconds, prefs.jumpBack)) { chooseSkip(R.string.skip_back_by, prefs.jumpBack) { prefs.jumpBack = it } },
                 ctx.item(s(R.string.skip_forward_by), value = n(R.plurals.seconds, prefs.jumpForward)) { chooseSkip(R.string.skip_forward_by, prefs.jumpForward) { prefs.jumpForward = it } },
             )
-            section(
-                R.string.storage,
+            textsRow = if (lorecue.hasLore) textsRow() else null
+            section(R.string.storage, *listOfNotNull(
                 ctx.item(s(R.string.storage_used), s(R.string.storage_hint), value = used),
+                textsRow,
                 ctx.item(s(R.string.storage_clear)) { clearStorage() },
-            )
+            ).toTypedArray())
             section(
                 R.string.about,
                 ctx.item(s(R.string.app_name), s(R.string.about_text), value = lorecue.version),
@@ -150,6 +204,7 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.remove) { _, _ ->
                 PlaybackService.instance?.unload()
+                lorecue.texts.stop(discard = true)
                 host.background({
                     lorecue.downloads.deleteAll()
                     lorecue.read.all().forEach { lorecue.read.drop(it.key) }

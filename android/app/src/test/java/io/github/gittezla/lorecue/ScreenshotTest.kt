@@ -87,6 +87,19 @@ class ScreenshotTest {
         rig.save("reading")
         reader.showSettings()
         rig.save("reader-settings")
+        rig.lorecue.read.look.apply {
+            val before = theme
+            theme = before.copy(font = "sans", page = "black", fontSp = 20)
+            saveTheme("Night")
+            theme = before.copy(page = "sepia", justify = true, margin = 32)
+            saveTheme("Evening")
+            theme = before
+        }
+        reader.showSettings(2)
+        rig.save("reader-themes")
+        rig.tap("Save the current look")
+        rig.save("reader-theme-name")
+        rig.tap("Cancel", checkNotNull(rig.dialog()))
 
         rig.open { LoreScreen(it, DemoText.KEY, DemoText.TITLE, reach) }
         rig.save("story")
@@ -119,6 +132,10 @@ class ScreenshotTest {
         rig.lorecue.prefs.loreUrl = "https://lorecue.example.com"
         rig.open { SettingsScreen(it) }
         rig.save("settings")
+        rig.lorecue.read.drop(DemoText.KEY)
+        rig.open { SettingsScreen(it) }
+        rig.scrollTo("Storage")
+        rig.save("settings-storage")
         Unit
     }
 }

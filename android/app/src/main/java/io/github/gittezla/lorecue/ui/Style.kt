@@ -209,7 +209,7 @@ internal fun Context.item(title: CharSequence, second: CharSequence = "", icon: 
     }, dp(40), dp(40), end = 14)
     add(column {
         add(text(title, Type.BODY, color))
-        if (second.isNotEmpty()) add(text(second, Type.SMALL, R.color.ink_muted, secondLines), top = 2)
+        if (second.isNotEmpty()) add(text(second, Type.SMALL, R.color.ink_muted, secondLines).apply { id = android.R.id.text2 }, top = 2)
     }, 0, WRAP, weight = 1f)
     if (value.isNotEmpty()) add(text(value, Type.LABEL, R.color.ink_muted), WRAP, start = 12)
     if (onClick != null) {

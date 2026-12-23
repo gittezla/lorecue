@@ -180,6 +180,19 @@ class ReadStoreTest {
         assertNull(s.image("e", 1))
     }
 
+    /** Whoever signs out while a text is on its way does not find it on the phone afterwards. */
+    @Test
+    fun aTextThatArrivesAfterSigningOutIsNotKept() {
+        lateinit var store: ReadStore
+        store = ReadStore(ApplicationProvider.getApplicationContext(), { listing }, { key -> store.clear(); texts.getValue(key).toByteArray() })
+        list(entry("k"))
+        text("k", before)
+        store.refreshList()
+        store.prefetch("k")
+        assertFalse(store.cached("k"))
+        assertEquals(0, store.usedBytes())
+    }
+
     @Test
     fun keepsImagesAndDropsThemWithANewVersion() {
         list(entry("e", images = 2))
