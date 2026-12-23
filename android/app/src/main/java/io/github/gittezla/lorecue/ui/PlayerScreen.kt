@@ -70,8 +70,12 @@ internal class PlayerScreen(host: Shell, private val itemId: String) : Screen(ho
 
     private val reach = HeardReach { position() }
 
+    private val story = ctx.button(s(if (ctx.tight) R.string.story else R.string.story_so_far), Kind.TEXT, R.drawable.ic_story) {
+        withText { key, title -> host.open(LoreScreen(host, key, title, reach, LoreScreen.STORY)) }
+    }
+
     override val view: View = ctx.column {
-        add(ctx.topBar("", { host.onBack() }, ctx.iconButton(R.drawable.ic_recap, s(R.string.position_history)) { host.open(HistoryScreen(host, itemId, book?.title.orEmpty())) }))
+        add(ctx.topBar("", { host.onBack() }, story, ctx.iconButton(R.drawable.ic_recap, s(R.string.position_history)) { host.open(HistoryScreen(host, itemId, book?.title.orEmpty())) }))
         val page = Page(ctx, bottom = 16)
         val tight = ctx.tight
         val small = ctx.resources.configuration.screenWidthDp < 360
@@ -146,9 +150,9 @@ internal class PlayerScreen(host: Shell, private val itemId: String) : Screen(ho
         return if (c != null && c.end > c.start) c.start to c.end else 0.0 to b.duration
     }
 
-    override fun onShow() {
-        refreshStored()
+    private fun updateTools() {
         val entry = lorecue.read.entryForItem(itemId)
+        story.visibility = if (entry != null && lorecue.read.hasLore(entry.key)) View.VISIBLE else View.GONE
         textTools.visibility = if (entry != null) View.VISIBLE else View.GONE
         if (entry != null) {
             reading.label.text = s(if (entry.timed || entry.followsLater) R.string.read_along else R.string.read)
@@ -162,6 +166,11 @@ internal class PlayerScreen(host: Shell, private val itemId: String) : Screen(ho
             recap = false
             onTick()
         })
+    }
+
+    override fun onShow() {
+        refreshStored()
+        updateTools()
         if (book?.hasDetail != true) host.background({ runCatching { lorecue.refreshBook(itemId) }.getOrNull() }) {
             if (it != null) book = it
             onTick()
@@ -172,6 +181,7 @@ internal class PlayerScreen(host: Shell, private val itemId: String) : Screen(ho
     override fun onDataChanged() {
         book = lorecue.db.book(itemId) ?: book
         refreshStored()
+        updateTools()
         onTick()
     }
 
@@ -224,6 +234,7 @@ internal class PlayerScreen(host: Shell, private val itemId: String) : Screen(ho
         val b = book ?: return
         host.moveTo(itemId, time.coerceIn(0.0, b.duration), note)
         refreshStored()
+        updateTools()
         onTick()
     }
 

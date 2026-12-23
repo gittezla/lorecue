@@ -30,6 +30,40 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
 class ScreenshotTest {
     @Test
+    fun searchAndReturnToLibrary() = ScreenRig().use { rig ->
+        rig.use()
+        rig.open { LibraryScreen(it) }
+        rig.waitFor("Library ready") { DemoText.TITLE in rig.texts() }
+        rig.tap("Search your library")
+        val field = rig.labels(rig.shell).filterIsInstance<EditText>().first { it.isShown }
+        field.setText("unmatched xyz")
+        rig.waitFor("Empty result") { rig.texts().any { it.startsWith("No matching books") } }
+        rig.tapIcon("Clear")
+        rig.tapIcon("Back")
+        assertTrue("Search your library" in rig.texts())
+    }
+
+    @Test
+    fun cancellingRestartKeepsTheFinishedPosition() = ScreenRig().use { rig ->
+        rig.use()
+        val before = rig.lorecue.db.progress("pride")
+        assertTrue(before != null)
+        rig.open { BookScreen(it, "pride") }
+        rig.tap("Listen again")
+        rig.tap("Cancel", checkNotNull(rig.dialog()))
+        assertTrue(rig.lorecue.db.progress("pride") == before)
+    }
+
+    @Test
+    fun storyFromThePlayerHonoursListeningProgress() = ScreenRig().use { rig ->
+        rig.use()
+        rig.open { PlayerScreen(it, DemoText.ITEM) }
+        rig.tap("Story so far")
+        rig.waitFor("Chapter summaries") { "Last finished chapter" in rig.texts() }
+        assertTrue(rig.texts().none { "LATER" in it })
+    }
+
+    @Test
     fun lightSetup() = setup("light")
 
     @Test
@@ -66,6 +100,10 @@ class ScreenshotTest {
         rig.tap("Sign in", rig.shell.getChildAt(0))
         rig.waitFor("The second step") { "Add a Lorecue server" in rig.texts() }
         rig.save("setup-lorecue-server")
+        rig.tap("Go to my library")
+        rig.waitFor("Library without optional server") { rig.lorecue.prefs.setupDone }
+        rig.tapIcon("Search")
+        rig.tapIcon("Back")
         Unit
     }
 

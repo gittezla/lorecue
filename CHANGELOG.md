@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- After signing in, you can go straight to your library. Search is visible above the books.
+- An audiobook you have only read now appears under Continue. The book icon takes you back to the text.
+- Open Story so far directly from the player or the reader. Small screens keep it in the reader menu.
+- Lorecue asks before restarting a finished audiobook, changing its finished status or removing a downloaded text.
+
 ## 0.3.0
 
 - While the server still prepares a book for reading along, the app says so. It shows how far that is and how long it takes, and offers to start when it is ready

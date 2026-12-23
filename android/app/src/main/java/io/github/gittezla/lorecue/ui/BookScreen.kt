@@ -37,7 +37,7 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
     private val body = ctx.column()
 
     override val view: View = ctx.column {
-        add(ctx.topBar("", { host.onBack() }, moreButton))
+        add(ctx.topBar(s(R.string.book_details), { host.onBack() }, moreButton))
         page.content.add(body)
         add(page, MATCH, 0, weight = 1f)
     }
@@ -135,7 +135,7 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
 
     private fun state(b: Book, shelf: ShelfBook): View = ctx.column {
         add(ProgressLine(ctx).apply { fraction = shelf.fraction })
-        add(ctx.text(if (shelf.finished) s(R.string.finished) else Shelf.where(ctx, lorecue, ShelfBook(b, shelf.fraction, false, shelf.usedAt)), Type.SMALL, R.color.ink_muted), top = 6)
+        add(ctx.text(if (shelf.finished) s(R.string.finished) else Shelf.where(ctx, lorecue, shelf), Type.SMALL, R.color.ink_muted), top = 6)
     }
 
     /** Only what is possible with this book is on offer. */
@@ -143,20 +143,23 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
         val text = entry
         val restart = shelf.finished
         if (b.hasAudio) {
-            val label = if (restart) R.string.listen_again else if (shelf.started) R.string.listen_on else R.string.listen
-            add(ctx.button(s(label), Kind.FILLED, R.drawable.ic_headphones) {
-                if (restart) host.moveTo(itemId, 0.0, Note.RESTARTED)
-                host.listen(itemId)
+            val label = if (restart) R.string.listen_again else if (shelf.started && !shelf.readingOnly) R.string.listen_on else R.string.listen
+            add(ctx.button(s(label), if (shelf.readingOnly) Kind.OUTLINED else Kind.FILLED, R.drawable.ic_headphones) {
+                if (restart) restartAudio(false) else host.listen(itemId)
             }.apply { isEnabled = b.hasDetail || !loadFailed }, top = 20)
             if (loadFailed && !b.hasDetail) add(ctx.text(s(R.string.play_first_time), Type.SMALL, R.color.ink_muted), top = 6)
         }
         if (text != null) {
-            val read = ctx.button(s(if (!b.hasAudio && shelf.started) R.string.read_on else R.string.read), if (b.hasAudio) Kind.OUTLINED else Kind.FILLED, R.drawable.ic_book) { host.read(itemId) }
+            val read = ctx.button(s(if (shelf.resumeText && shelf.started) R.string.read_on else R.string.read), if (!shelf.resumeText) Kind.OUTLINED else Kind.FILLED, R.drawable.ic_book) { host.read(itemId) }
             if (b.hasAudio && (text.timed || text.followsLater)) {
                 val both = ctx.button(s(R.string.listen_and_read), Kind.OUTLINED, R.drawable.ic_follow) {
-                    if (entry?.timed == true) host.listenAndRead(itemId) else host.explainFollow(itemId)
+                    when {
+                        entry?.timed != true -> host.explainFollow(itemId)
+                        restart -> restartAudio(true)
+                        else -> host.listenAndRead(itemId)
+                    }
                 }
-                if (ctx.tight) {
+                if (ctx.tight || shelf.readingOnly) {
                     add(read, top = 8)
                     add(both, top = 8)
                 } else add(ctx.row {
@@ -177,6 +180,20 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
             add(ctx.text(s(if (lorecue.hasLore) R.string.text_missing else R.string.text_needs_server), Type.LABEL, R.color.ink_muted), top = 16)
             if (!lorecue.hasLore) add(ctx.button(s(R.string.lore_server_set_up), Kind.OUTLINED) { host.open(LoreServerScreen(host)) }, WRAP, top = 8)
         }
+    }
+
+    private fun restartAudio(follow: Boolean) {
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.restart_title)
+            .setMessage(R.string.reset_warning)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.restart_audio) { _, _ ->
+                val current = entry
+                host.player.playBook(itemId, 0.0, Note.RESTARTED)
+                if (follow && current?.timed == true) {
+                    host.open(ReaderScreen(host, current.key, itemId, follow = true, startAt = 0.0))
+                } else host.open(PlayerScreen(host, itemId))
+            }.show()
     }
 
     /** Reading along takes a while to prepare. A tap says why. */
@@ -262,10 +279,16 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
         }
         val key = entry?.key
         if (key != null && lorecue.read.cached(key)) entries += R.string.text_remove to {
-            host.background({ lorecue.read.drop(key) }) {
-                host.toast(R.string.text_removed)
-                render()
-            }
+            MaterialAlertDialogBuilder(ctx)
+                .setTitle(R.string.text_remove)
+                .setMessage(R.string.text_remove_warning)
+                .setNegativeButton(R.string.keep, null)
+                .setPositiveButton(R.string.remove) { _, _ ->
+                    host.background({ lorecue.read.drop(key) }) {
+                        host.toast(R.string.text_removed)
+                        render()
+                    }
+                }.show()
         }
         entries.forEachIndexed { i, e -> menu.menu.add(0, i, i, e.first) }
         menu.setOnMenuItemClickListener {

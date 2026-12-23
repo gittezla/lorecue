@@ -187,6 +187,8 @@ internal class ReaderScreen(
     }
 
     private val backIcon = ctx.iconButton(R.drawable.ic_back, s(R.string.back)) { host.onBack() }
+    private val storyIcon = ctx.iconButton(R.drawable.ic_story, s(R.string.story_so_far)) { openLore(LoreScreen.STORY) }
+        .apply { visibility = View.GONE }
     private val bookmarkIcon = ctx.iconButton(R.drawable.ic_bookmark, s(R.string.bookmark_set)) { toggleBookmark(shownSentence()) }
     private val lookIcon = ctx.iconButton(R.drawable.ic_text, s(R.string.look)) { showSettings() }
     private val moreIcon: ImageButton = ctx.iconButton(R.drawable.ic_more, s(R.string.more)) { openMenu() }
@@ -199,7 +201,7 @@ internal class ReaderScreen(
             setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
             add(backIcon, ctx.dp(TOUCH), ctx.dp(TOUCH))
             add(title, 0, WRAP, weight = 1f, start = 4)
-            for (icon in listOf(bookmarkIcon, lookIcon, moreIcon)) add(icon, ctx.dp(TOUCH), ctx.dp(TOUCH))
+            for (icon in listOf(storyIcon, bookmarkIcon, lookIcon, moreIcon)) add(icon, ctx.dp(TOUCH), ctx.dp(TOUCH))
         })
         add(topLine, MATCH, ctx.dp(1))
     }
@@ -319,7 +321,7 @@ internal class ReaderScreen(
                 // Only now: newer knowledge may have to be fetched, and the text should not wait for that
                 if (loaded != null && !store.loreCurrent(key)) {
                     val fresh = store.lore(key)?.takeIf { it.fits(loaded) }
-                    if (fresh != null) host.post { lore = fresh }
+                    if (fresh != null) host.post { lore = fresh; renderBars() }
                 }
             }, "lorecue-reader").start()
         }
@@ -721,6 +723,7 @@ internal class ReaderScreen(
         val p = pages
         hint.visibility = if (t == null || p == null) View.VISIBLE else View.GONE
         controls.visibility = if (audio) View.VISIBLE else View.GONE
+        storyIcon.visibility = if (lore != null && !ctx.tight) View.VISIBLE else View.GONE
         bookmarkIcon.visibility = if (p != null) View.VISIBLE else View.INVISIBLE
         moreIcon.visibility = if (t != null) View.VISIBLE else View.INVISIBLE
         if (t == null || p == null) {
@@ -936,7 +939,7 @@ internal class ReaderScreen(
         view.setBackgroundColor(colors.background)
         for (bar in listOf(topBar, bottomBar)) bar.setBackgroundColor(colors.background)
         for (line in listOf(topLine, bottomLine)) line.setBackgroundColor(thin)
-        for (icon in listOf(backIcon, bookmarkIcon, lookIcon, moreIcon, toggle)) icon.setColorFilter(colors.text)
+        for (icon in listOf(backIcon, storyIcon, bookmarkIcon, lookIcon, moreIcon, toggle)) icon.setColorFilter(colors.text)
         for (view in listOf(info, footLeft, footRight, hint, state)) view.setTextColor(quiet)
         title.setTextColor(colors.text)
         for (button in listOf(hereButton, toAudio, backButton)) {

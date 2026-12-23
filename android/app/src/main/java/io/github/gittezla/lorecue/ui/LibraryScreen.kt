@@ -17,6 +17,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
+import androidx.appcompat.widget.TooltipCompat
 import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -30,6 +31,7 @@ import io.github.gittezla.lorecue.sync.SyncRunner
 /** The library: started books on top, then all of them as covers, with filter, sorting and search. */
 internal class LibraryScreen(host: Shell) : Screen(host) {
     private sealed interface Row {
+        data object Reset : Row
         data object ContinueTitle : Row
         class Continue(val item: ShelfBook, val where: String, val large: Boolean) : Row
         data object Tools : Row
@@ -66,9 +68,22 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
     private val normalBar = ctx.row {
         setPadding(ctx.dp(EDGE - 8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
         add(ctx.row { add(titleRow, WRAP) }, 0, WRAP, weight = 1f)
-        add(ctx.iconButton(R.drawable.ic_search, s(R.string.search)) { search(true) }, ctx.dp(TOUCH), ctx.dp(TOUCH))
+        if (ctx.tight) add(ctx.iconButton(R.drawable.ic_search, s(R.string.search)) { search(true) }, ctx.dp(TOUCH), ctx.dp(TOUCH))
         add(ctx.iconButton(R.drawable.ic_stats, s(R.string.statistics)) { host.open(StatsScreen(host)) }, ctx.dp(TOUCH), ctx.dp(TOUCH))
         add(ctx.iconButton(R.drawable.ic_settings, s(R.string.settings)) { host.open(SettingsScreen(host)) }, ctx.dp(TOUCH), ctx.dp(TOUCH))
+    }
+    private val searchPrompt = ctx.row {
+        minimumHeight = ctx.dp(TOUCH)
+        background = ctx.panel(corner = 24)
+        foreground = ctx.ripple()
+        isFocusable = true
+        contentDescription = s(R.string.search)
+        setOnClickListener { search(true) }
+        add(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_search)
+            setColorFilter(ctx.getColor(R.color.ink_muted))
+        }, ctx.dp(20), ctx.dp(20), start = 16)
+        add(ctx.text(s(R.string.search_books), Type.LABEL, R.color.ink_muted), 0, WRAP, weight = 1f, start = 12, end = 12)
     }
     private val searchBar = ctx.row {
         setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
@@ -106,6 +121,7 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
 
     override val view: View = ctx.column {
         add(normalBar)
+        if (!ctx.tight) add(searchPrompt, start = EDGE, end = EDGE, bottom = 8)
         add(searchBar)
         add(trouble)
         add(list, MATCH, 0, weight = 1f)
@@ -116,7 +132,10 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = render()
+            override fun afterTextChanged(s: Editable?) {
+                render()
+                if (searching) list.scrollToPosition(0)
+            }
         })
     }
 
@@ -181,6 +200,7 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
 
     private fun search(on: Boolean) {
         searching = on
+        searchPrompt.visibility = if (on) View.GONE else View.VISIBLE
         normalBar.visibility = if (on) View.GONE else View.VISIBLE
         searchBar.visibility = if (on) View.VISIBLE else View.GONE
         val keyboard = ctx.getSystemService(InputMethodManager::class.java)
@@ -240,7 +260,10 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
             rows += Row.Tools
             val shown = ShelfSort.of(lorecue.prefs.sort).sort(books.filter(ShelfFilter.of(lorecue.prefs.filter)::accepts))
             shown.mapTo(rows) { Row.Cell(it) }
-            if (shown.isEmpty()) rows += Row.Message(s(R.string.filter_nothing))
+            if (shown.isEmpty()) {
+                rows += Row.Message(s(R.string.filter_nothing))
+                rows += Row.Reset
+            }
         }
         adapter.rows = rows
         adapter.notifyDataSetChanged()
@@ -274,6 +297,7 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
             is Row.Tools -> 3
             is Row.Cell -> 4
             is Row.Message -> 5
+            is Row.Reset -> 6
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -283,6 +307,10 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
                 2 -> ContinueHolder(ctx.row(), large = false)
                 3 -> ToolsHolder(ctx.column())
                 4 -> CellHolder(ctx.column())
+                6 -> object : RecyclerView.ViewHolder(ctx.button(s(R.string.show_all_books)) {
+                    lorecue.prefs.filter = ShelfFilter.ALL.key
+                    render()
+                }) {}
                 else -> object : RecyclerView.ViewHolder(ctx.text(color = R.color.ink_muted).apply { pad(6, 24) }) {}
             }
             holder.itemView.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
@@ -295,7 +323,7 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
                 is Row.Cell -> (holder as CellHolder).bind(r.item)
                 is Row.Message -> (holder.itemView as TextView).text = r.text
                 is Row.Tools -> (holder as ToolsHolder).bind()
-                is Row.ContinueTitle -> Unit
+                is Row.ContinueTitle, is Row.Reset -> Unit
             }
         }
     }
@@ -308,7 +336,10 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
         private val info = ctx.text(type = Type.SMALL, color = R.color.ink_muted, lines = if (ctx.tight) 3 else if (large) 2 else 1)
         private val line = ProgressLine(ctx)
         private val play = ctx.iconButton(R.drawable.ic_play, s(R.string.play), color = if (large) R.color.on_accent else R.color.accent) {
-            item?.let { b -> if (b.book.hasAudio) host.player.toggle(b.book.id) else host.read(b.book.id) }
+            item?.let { b ->
+                val id = b.book.id
+                if (b.resumeText) host.read(id) else host.quickListen(id)
+            }
         }
         private var item: ShelfBook? = null
 
@@ -336,11 +367,12 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
             author.text = r.item.book.author
             info.text = r.where
             line.fraction = r.item.fraction
-            if (r.item.book.hasAudio) play.showsPlaying(host.player.service?.let { it.book?.id == r.item.book.id && it.wantsToPlay } == true)
+            if (!r.item.resumeText) play.showsPlaying(host.player.service?.let { it.book?.id == r.item.book.id && it.wantsToPlay } == true)
             else {
                 play.tag = null
                 play.setImageResource(R.drawable.ic_book)
                 play.contentDescription = s(R.string.read)
+                TooltipCompat.setTooltipText(play, play.contentDescription)
             }
         }
     }
@@ -418,7 +450,7 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
             state.text = s(R.string.finished)
             itemView.contentDescription = listOfNotNull(
                 b.book.title, b.book.author,
-                if (b.finished) s(R.string.finished) else if (b.started) s(R.string.percent_done, (b.fraction * 100).toInt()) else null,
+                if (b.finished) s(R.string.finished) else if (b.readingOnly) s(R.string.percent_read, (b.fraction * 100).toInt()) else if (b.started) s(R.string.percent_done, (b.fraction * 100).toInt()) else null,
             ).joinToString(", ")
         }
     }
@@ -436,6 +468,16 @@ internal class Square(context: android.content.Context) : android.widget.FrameLa
 
 /** Marks an audiobook as finished, or sets it back to the start. */
 internal fun Shell.toggleFinished(book: Book, finished: Boolean) {
+    val action = if (finished) R.string.mark_unfinished else R.string.mark_finished
+    com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+        .setTitle(book.title)
+        .setMessage(if (finished) R.string.reset_warning else R.string.finish_warning)
+        .setNegativeButton(R.string.cancel, null)
+        .setPositiveButton(action) { _, _ -> applyFinished(book, finished) }
+        .show()
+}
+
+private fun Shell.applyFinished(book: Book, finished: Boolean) {
     if (finished) {
         moveTo(book.id, 0.0, Note.RESTARTED)
         toast(R.string.marked_unfinished)

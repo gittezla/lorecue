@@ -14,6 +14,13 @@ internal fun Shell.listen(itemId: String) = chooseStart(itemId) { at ->
     open(PlayerScreen(this, itemId))
 }
 
+/** The library uses the same position choice as the book page without opening the player. */
+internal fun Shell.quickListen(itemId: String) {
+    if (player.service?.let { it.book?.id == itemId && it.wantsToPlay } == true) {
+        player.pause()
+    } else chooseStart(itemId) { play(itemId, it) }
+}
+
 /** Read only, playback stays as it is. From an e-book with a separate audiobook the reader gets the audiobook, it holds the listening position. */
 internal fun Shell.read(itemId: String) {
     val entry = lorecue.read.entryForItem(itemId) ?: return

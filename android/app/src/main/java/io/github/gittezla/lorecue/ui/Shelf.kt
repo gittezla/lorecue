@@ -22,16 +22,27 @@ internal class ShelfBook(
     /** When it was last heard or read, 0 = never. */
     val usedAt: Long,
     val onPhone: Boolean = false,
+    // A separate reading position must never become an audio seek.
+    val readingOnly: Boolean = false,
+    val hasText: Boolean = readingOnly,
+    val textItem: String = "",
 ) {
+    val resumeText get() = !book.hasAudio || readingOnly
     val started: Boolean get() = fraction > 0f && !finished
 
     companion object {
-        /** An audiobook counts by its listening position, a book without audio by its reading position. */
+        /** Prefer the audio position once listening has started. Otherwise show an unfinished text. */
         fun of(book: Book, progress: LocalProgress?, entry: ReadEntry?, mark: ReadMark?, onPhone: Boolean = false): ShelfBook {
             if (book.hasAudio) {
                 val finished = ProgressState.finished(book, progress)
                 val fraction = if (ProgressState.inProgress(book, progress)) (progress!!.time / book.duration).toFloat().coerceIn(0.001f, 1f) else 0f
-                return ShelfBook(book, if (finished) 1f else fraction, finished, maxOf(progress?.updatedAt ?: 0, mark?.at ?: 0), onPhone)
+                val count = entry?.sentences ?: 0
+                if (!finished && fraction == 0f && mark != null && mark.sentence in 1 until (count - 1) &&
+                    mark.at > (progress?.updatedAt ?: 0L)
+                ) {
+                    return ShelfBook(book, mark.sentence.toFloat() / (count - 1), false, mark.at, onPhone, readingOnly = true, textItem = entry?.ebookItemId.orEmpty())
+                }
+                return ShelfBook(book, if (finished) 1f else fraction, finished, maxOf(progress?.updatedAt ?: 0, mark?.at ?: 0), onPhone, hasText = entry != null)
             }
             val all = entry?.sentences ?: 0
             val at = mark?.sentence ?: 0
@@ -47,7 +58,7 @@ internal enum class ShelfFilter(val key: String, val label: Int) {
     fun accepts(b: ShelfBook): Boolean = when (this) {
         ALL -> true
         AUDIO -> b.book.hasAudio
-        EBOOK -> b.book.ebook
+        EBOOK -> b.book.ebook || b.hasText
         PHONE -> b.onPhone
     }
 
@@ -83,7 +94,13 @@ internal object Shelf {
         return books.filter { b -> "${b.book.title} ${b.book.author} ${b.book.narrator} ${b.book.series}".lowercase().let { text -> words.all { it in text } } }
     }
 
-    fun started(books: List<ShelfBook>): List<ShelfBook> = books.filter { it.started }.sortedByDescending { it.usedAt }.take(CONTINUE_MAX)
+    fun started(books: List<ShelfBook>): List<ShelfBook> {
+        // A linked EPUB can have a separate cover in this library.
+        val started = books.filter { it.started }
+        val textIds = started.filterNot { it.book.hasAudio }.mapTo(HashSet()) { it.book.id }
+        return started.filterNot { it.readingOnly && it.textItem in textIds }
+            .sortedByDescending { it.usedAt }.take(CONTINUE_MAX)
+    }
 
     /** All books of the library with their progress. Blocks. */
     fun load(lorecue: Lorecue): List<ShelfBook> {
@@ -98,7 +115,7 @@ internal object Shelf {
 
     /** "Chapter 5 · 2 h 10 min left" or "48% read". */
     fun where(context: Context, lorecue: Lorecue, b: ShelfBook): String {
-        if (!b.book.hasAudio) return context.getString(R.string.percent_read, (b.fraction * 100).toInt())
+        if (b.resumeText) return context.getString(R.string.percent_read, (b.fraction * 100).toInt())
         val time = lorecue.db.progress(b.book.id)?.time ?: 0.0
         val chapter = BookTimeline.chapterAt(lorecue.db.book(b.book.id)?.chapters.orEmpty(), time)?.title
         val left = context.getString(R.string.time_left, TimeText.span((b.book.duration - time).coerceAtLeast(0.0))).replace(' ', '\u00a0')

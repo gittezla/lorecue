@@ -32,18 +32,21 @@ internal class LoreServerScreen(host: Shell, private val first: Boolean = false)
         content.apply {
             if (first) add(ctx.text(s(R.string.lore_server_title), Type.BOOK_TITLE), top = 40)
             else add(ctx.topBar(s(R.string.lore_server), { host.onBack() }).apply { setPadding(0, paddingTop, 0, paddingBottom) })
+            if (first) {
+                add(ctx.text(s(R.string.lore_server_optional), Type.LABEL, R.color.ink_muted), top = 12)
+                add(skip, top = 4)
+            }
             add(ctx.rows(
                 ctx.item(s(R.string.lore_server_follow), s(R.string.lore_server_follow_text), R.drawable.ic_follow),
                 ctx.item(s(R.string.lore_server_story), s(R.string.lore_server_story_text), R.drawable.ic_story),
                 ctx.item(s(R.string.lore_server_ask), s(R.string.lore_server_ask_text), R.drawable.ic_question),
             ), top = if (first) 20 else 8)
-            add(ctx.text(s(R.string.lore_server_optional), Type.LABEL, R.color.ink_muted), top = 14)
+            if (!first) add(ctx.text(s(R.string.lore_server_optional), Type.LABEL, R.color.ink_muted), top = 14)
             add(server, top = 20)
             add(ctx.text(s(R.string.lore_server_token), Type.LABEL), top = 12)
             add(plain, top = 12)
             add(message, top = 12)
             add(button, top = 20)
-            if (first) add(skip, top = 4)
             add(ctx.text(s(R.string.lore_server_account), Type.SMALL, R.color.ink_muted), top = 16)
         }
     }
@@ -78,6 +81,8 @@ internal class LoreServerScreen(host: Shell, private val first: Boolean = false)
         message.text = text
         message.visibility = View.VISIBLE
         button.isEnabled = true
+        skip.isEnabled = true
+        server.isEnabled = true
     }
 
     private fun submit() {
@@ -86,7 +91,10 @@ internal class LoreServerScreen(host: Shell, private val first: Boolean = false)
         if (Address.candidates(address).isEmpty()) return say(ctx.explain(ServerProblem.BAD_ADDRESS, s(R.string.lorecue_server_name)))
         say(s(R.string.lore_server_checking), problem = false)
         button.isEnabled = false
+        skip.isEnabled = false
+        server.isEnabled = false
         host.background({ ServerProbe.lorecue(address) }) { check ->
+            if (!host.isCurrent(this)) return@background
             val found = check.address
             when {
                 found == null -> say(ctx.explain(check.problem ?: ServerProblem.FAILED, s(R.string.lorecue_server_name)))

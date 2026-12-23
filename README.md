@@ -82,6 +82,13 @@ Download the APK from the [releases page](../../releases/latest) and open it on 
 browser may install apps. Lorecue needs Android 9 or newer. Enter the address of your Audiobookshelf server and sign in
 with your usual account. That is all if you only want to listen.
 
+If you do not have a Lorecue server, choose "Go to my library" after signing in. You can add the server in Settings later.
+Tap a cover to choose how to start. Under "Continue", the book icon opens the text and the play button starts the audio.
+When you have only read the text, you can pick up where you left off without starting the audiobook.
+
+Open "Story so far" in the player for summaries of completed chapters. In the reader, tap the middle of the page to
+show the controls. Open the story icon or use the menu on smaller screens. These options appear when the book has summaries.
+
 ### The server
 
 The Lorecue server runs in Docker, best on the machine that already runs Audiobookshelf. It writes down what is said in
@@ -178,7 +185,7 @@ The calls between app and server are described in [docs/api.md](docs/api.md).
 
 ## State of the project
 
-This is version 0.3.0 and it is new. Lorecue comes from an app I made for myself and use with my own library. For this
+This is version 0.4.0 and it is new. Lorecue comes from an app I made for myself and use with my own library. For this
 version the design, the server and the setup were made anew, so expect rough edges.
 
 App and server have automated tests. The calls to OpenAI, Anthropic and OpenRouter have only been tested against stand-ins

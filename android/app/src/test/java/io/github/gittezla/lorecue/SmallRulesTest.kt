@@ -153,4 +153,26 @@ class ShelfTest {
         assertTrue(ShelfBook.of(text, null, entry, ReadMark(100, 7)).finished)
         assertFalse(ShelfBook.of(text, null, null, ReadMark(40, 7)).started)
     }
+
+    @Test
+    fun readingBeforeListeningDoesNotSeekAudio() {
+        val audio = Book("a", "lib", "T", "A", "", "", 1000.0, 0)
+        val entry = ReadEntry("e", "a", "T", "A", true, "v", 101, 1)
+        val mark = ReadMark(40, 100, 400.0)
+        val read = ShelfBook.of(audio, null, entry, mark)
+        assertTrue(read.started && read.resumeText)
+        assertEquals(0.4f, read.fraction, 0.001f)
+        assertEquals(listOf(read), Shelf.started(listOf(read)))
+        val linked = ShelfBook.of(audio, null, entry.copy(ebookItemId = "e"), mark)
+        val ebook = ShelfBook.of(Book("e", "lib", "T", "A", "", "", 0.0, 0, ebook = true), null, entry, mark)
+        assertEquals(listOf(ebook), Shelf.started(listOf(linked, ebook)))
+        assertEquals(listOf(linked), Shelf.started(listOf(linked)))
+        assertTrue(ShelfFilter.EBOOK.accepts(read))
+        val heard = LocalProgress("a", time = 250.0, updatedAt = 50)
+        val mixed = ShelfBook.of(audio, heard, entry, mark)
+        assertFalse(mixed.resumeText)
+        assertEquals(0.25f, mixed.fraction, 0.001f)
+        assertFalse(ShelfBook.of(audio, heard.copy(time = 0.0, updatedAt = 101), entry, mark).started)
+        assertFalse(ShelfBook.of(audio, null, entry, mark.copy(sentence = 101)).started)
+    }
 }
