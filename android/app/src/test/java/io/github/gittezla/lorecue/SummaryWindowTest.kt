@@ -1,8 +1,11 @@
 package io.github.gittezla.lorecue
 
+import android.content.ClipboardManager
+import android.widget.EditText
 import io.github.gittezla.lorecue.core.Summaries
 import io.github.gittezla.lorecue.core.SummaryAccess
 import io.github.gittezla.lorecue.data.ReadJson
+import io.github.gittezla.lorecue.ui.AiScreen
 import io.github.gittezla.lorecue.ui.BookScreen
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -16,7 +19,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 
-/** A book without summaries. The app says so and helps to get them, and it spends nothing without a budget. */
+/** A book without summaries. The app says so and helps to get them, and it starts nothing without a tap on the button. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SummaryWindowTest {
@@ -40,29 +43,24 @@ class SummaryWindowTest {
         for (more in listOf("", ""","summaries":null""", ""","summaries":{"state":"new"}""")) assertNull(entry(more))
         assertEquals(SummaryAccess.START, ReadJson.features("""{"features":{"summaries":"start"}}""").summaries)
         assertEquals(SummaryAccess.NONE, ReadJson.features("""{"features":{"summaries":"later"}}""").summaries)
-        val e = ReadJson.estimate("""{"usd":null,"inputTokens":90,"outputTokens":10,"model":"m","providerName":"P","chapters":3,"leftOut":[]}""")
+        val e = ReadJson.estimate("""{"usd":null,"inputTokens":90,"outputTokens":10,"model":"m","providerName":"P","chapters":3,"leftOut":[],"limit":300}""")
         assertNull(e.usd)
-        assertEquals(150.0, e.budget, 0.0)
-        assertEquals("never too little for a chapter", 0.5, e.copy(usd = 0.1).budget, 0.0)
+        assertEquals(300.0, e.limit, 0.0)
+        val old = ReadJson.estimate("""{"usd":0.1,"inputTokens":90,"outputTokens":10,"model":"m","providerName":"P","chapters":3,"leftOut":[]}""")
+        assertEquals("an older server names no limit", 0.5, old.limit, 0.0)
     }
 
     @Test
-    fun anAdminStartsWithABudget(): Unit = rig(state("none"), "start").use { rig ->
+    fun anAdminSeesThePriceAndTheLimit(): Unit = rig(state("none"), "start").use { rig ->
         assertFalse("Story so far" in rig.texts())
         rig.tap("Create summaries and characters")
-        rig.waitFor("The estimate") { rig.window().any { "About $0.84 for 10 chapters" in it } }
-        assertTrue(rig.window().any { "sends the book to OpenRouter" in it })
-        assertTrue("1.26" in rig.window())
-        val budget = rig.labels(checkNotNull(rig.dialog())).first { it.text.toString() == "1.26" }
-        budget.text = "0"
-        rig.tap("Start", checkNotNull(rig.dialog()))
-        assertTrue("Enter an amount above zero." in rig.window())
+        rig.waitFor("The estimate") { "about $0.84" in rig.texts() }
+        assertTrue(rig.texts().any { "press and hold a name" in it.lowercase() })
+        assertTrue("A rough guess for 10 chapters. It stops by itself at $1.68." in rig.texts())
         assertTrue("nothing was started", rig.orders().isEmpty())
-        budget.text = "2,5"
-        rig.tap("Start", checkNotNull(rig.dialog()))
+        rig.tap("Create now")
         rig.waitFor("The start") { "Summaries are being made" in rig.texts() }
-        assertNull(rig.dialog())
-        assertEquals(2.5, rig.orders().single().getDouble("budget"), 0.0)
+        assertEquals(1.68, rig.orders().single().getDouble("budget"), 0.0)
         assertTrue("Waiting for its turn" in rig.texts())
     }
 
@@ -70,16 +68,54 @@ class SummaryWindowTest {
     fun aRefusedKeyIsNamed(): Unit = rig(state("none"), "start").use { rig ->
         rig.server.estimate = null
         rig.tap("Create summaries and characters")
-        rig.waitFor("The problem") { "The provider refused the key." in rig.window() }
-        assertTrue(rig.orders().isEmpty())
+        rig.waitFor("The problem") { "The provider refused the key." in rig.texts() }
+        assertFalse("Create now" in rig.texts())
     }
 
     @Test
-    fun withoutAnAiTheAppLeadsToTheSetupPage(): Unit = rig(state("none"), "setup").use { rig ->
+    fun aCodingAgentGetsInstructionsWithoutTheToken(): Unit = rig(state("none"), "setup").use { rig ->
         rig.tap("Create summaries and characters")
-        assertTrue(rig.window().any { "needs an AI for this" in it })
-        rig.tap("Open the setup page", checkNotNull(rig.dialog()))
+        rig.tap("Copy")
+        val text = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
+        assertTrue(text, text.startsWith("Read the book \"${DemoText.TITLE}\" by Robert Louis Stevenson for my Lorecue server at ${rig.server.url}."))
+        assertTrue(text, "read-book skill" in text && "Do not ask for the token" in text)
+    }
+
+    @Test
+    fun withoutAKeyAProviderIsChosenInTheApp(): Unit = rig(state("none"), "setup").use { rig ->
+        rig.server.keys.clear()
+        rig.server.provider = ""
+        rig.tap("Create summaries and characters")
+        rig.tap("Choose a provider")
+        rig.waitFor("The providers") { "OpenAI" in rig.texts() }
+        rig.tap("OpenAI")
+        val field = rig.labels(checkNotNull(rig.dialog())).filterIsInstance<EditText>().single()
+        field.setText("wrong")
+        rig.tap("Save", checkNotNull(rig.dialog()))
+        rig.waitFor("The refusal") { "OpenAI does not accept this key." in rig.window() }
+        field.setText("right")
+        rig.tap("Save", checkNotNull(rig.dialog()))
+        rig.waitFor("The new provider") { rig.dialog() == null && "In use" in rig.texts() }
+        assertEquals("openai", rig.server.provider)
+        rig.tap("Custom address")
         assertEquals("${rig.server.url}/setup#ai", shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity.dataString)
+    }
+
+    @Test
+    fun providerAndModelCanBeSwitched(): Unit = rig(state("none"), "start").use { rig ->
+        rig.server.keys += "openai"
+        rig.open { AiScreen(it, DemoText.KEY) }
+        rig.waitFor("The providers") { "OpenAI" in rig.texts() }
+        rig.tap("Model for summaries")
+        rig.waitFor("The models") { "writer/large-model" in rig.texts() }
+        assertTrue(rig.texts().containsAll(listOf("about $4.10", "under 1 cent", "Price unknown")))
+        rig.labels(rig.shell).filterIsInstance<EditText>().single().setText("large")
+        assertFalse("writer/small-model" in rig.texts())
+        rig.tap("writer/large-model")
+        rig.waitFor("The way back") { "Model for questions" in rig.texts() && "writer/large-model" in rig.texts() }
+        assertEquals("writer/small-model", rig.server.askModel)
+        rig.tap("OpenAI")
+        rig.waitFor("The switch") { rig.server.provider == "openai" }
     }
 
     @Test
@@ -103,6 +139,6 @@ class SummaryWindowTest {
         rig.server.summaries = state("budget", 4)
         rig.lorecue.read.refreshList()
         rig.open { BookScreen(it, DemoText.ITEM) }
-        assertTrue("The budget is used up, 4 of 10 chapters are done" in rig.texts())
+        assertTrue("It stopped at the limit, 4 of 10 chapters are done" in rig.texts())
     }
 }

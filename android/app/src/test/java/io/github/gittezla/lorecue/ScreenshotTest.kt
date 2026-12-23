@@ -3,6 +3,7 @@ package io.github.gittezla.lorecue
 import android.widget.EditText
 import io.github.gittezla.lorecue.core.ChatTurn
 import io.github.gittezla.lorecue.data.BookChat
+import io.github.gittezla.lorecue.ui.AiScreen
 import io.github.gittezla.lorecue.ui.AskScreen
 import io.github.gittezla.lorecue.ui.BookScreen
 import io.github.gittezla.lorecue.ui.ChapterLoreScreen
@@ -182,9 +183,16 @@ class ScreenshotTest {
         rig.scrollTo("About this book")
         rig.save("book-no-summaries")
         rig.tap("Create summaries and characters")
-        rig.waitFor("The estimate") { rig.texts(checkNotNull(rig.dialog())).any { "$0.84" in it } }
-        rig.save("book-summaries-window")
-        rig.tap("Cancel", checkNotNull(rig.dialog()))
+        rig.waitFor("The estimate") { "about $0.84" in rig.texts() }
+        rig.save("summaries")
+        rig.scrollTo("With Claude Code or Codex")
+        rig.save("summaries-agent")
+        rig.open { AiScreen(it, DemoText.KEY) }
+        rig.waitFor("The providers") { "OpenAI" in rig.texts() }
+        rig.save("ai")
+        rig.tap("Model for summaries")
+        rig.waitFor("The models") { "writer/large-model" in rig.texts() }
+        rig.save("ai-models")
         rig.server.summaries = JSONObject().put("state", "running").put("done", 4).put("chapters", 10).put("job", "job-1")
         rig.lorecue.read.refreshList()
         rig.open { BookScreen(it, DemoText.ITEM) }

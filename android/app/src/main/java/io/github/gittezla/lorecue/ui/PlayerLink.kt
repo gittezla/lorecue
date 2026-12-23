@@ -95,7 +95,14 @@ internal class PlayerLink(private val context: Context) {
     }
 
     fun pause() {
-        controller?.pause()
+        val c = controller
+        if (c == null) {
+            // Right after the app was opened the connection is not there yet
+            pending = { pause() }
+            connect()
+            return
+        }
+        c.pause()
     }
 
     fun toggle(bookId: String) {

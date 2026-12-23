@@ -11,6 +11,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.gittezla.lorecue.R
 import io.github.gittezla.lorecue.core.Book
 import io.github.gittezla.lorecue.core.BookTimeline
+import io.github.gittezla.lorecue.core.Chapter
 import io.github.gittezla.lorecue.core.Note
 import io.github.gittezla.lorecue.core.ReadAlong
 import io.github.gittezla.lorecue.core.ReadEntry
@@ -34,6 +35,12 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
     private val notice = FollowNotice(ctx)
     private val summaryNotice = SummaryNotice(ctx)
     private var askedAt = 0L
+
+    /** What the page showed last: whether the book plays, and in which chapter. */
+    private var shownPlaying = false
+    private var shownChapter: Chapter? = null
+    private var stateLine = ProgressLine(ctx)
+    private var stateText = ctx.text()
 
     private val moreButton = ctx.iconButton(R.drawable.ic_more, s(R.string.more)) { openMenu() }
     private val page = Page(ctx)
@@ -70,8 +77,24 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
     }
 
     override fun onTick() {
+        followPlayback()
         if (entry?.followsLater == true || entry?.summaries?.active == true) askServer()
     }
+
+    private fun playing() = host.player.service?.let { it.book?.id == itemId && it.wantsToPlay } == true
+
+    /** While the book plays, its state moves along. The page is only built again when more than the time changes. */
+    private fun followPlayback() {
+        val b = book ?: return
+        val time = host.player.service?.takeIf { it.book?.id == itemId }?.position()
+        if (playing() != shownPlaying || (shownPlaying && time != null && BookTimeline.chapterAt(b.chapters, time) != shownChapter)) return render()
+        if (!shownPlaying || time == null || b.duration <= 0) return
+        stateLine.fraction = (time / b.duration).toFloat()
+        stateText.text = playingText(b, time)
+    }
+
+    private fun playingText(b: Book, time: Double): String =
+        listOfNotNull(BookTimeline.chapterAt(b.chapters, time)?.title, s(R.string.time_of, TimeText.clock(time), TimeText.clock(b.duration))).joinToString(SEPARATOR)
 
     /** Asks the server how far reading along and the summaries are. Once the text has its times it comes to the phone at once. */
     private fun askServer() {
@@ -100,10 +123,13 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
         moreButton.visibility = if (b.hasAudio || (text != null && lorecue.read.cached(text.key))) View.VISIBLE else View.GONE
         val progress = lorecue.db.progress(itemId)
         val shelf = ShelfBook.of(b, progress, text, text?.let { lorecue.read.position(it.key) })
+        val time = host.player.service?.takeIf { it.book?.id == itemId }?.position() ?: progress?.time ?: 0.0
+        shownPlaying = playing()
+        shownChapter = BookTimeline.chapterAt(b.chapters, time)
         body.removeAllViews()
         body.apply {
             header(b)
-            if (shelf.started || shelf.finished) add(state(b, shelf), top = 20)
+            if (shownPlaying || shelf.started || shelf.finished) add(state(b, shelf, time), top = 20)
             actions(b, shelf)
             if (recap && text != null) add(ctx.recapRow({ host.open(RecapScreen(host, text.key, b.title, StoredReach(lorecue, text.key, text.itemId.ifEmpty { itemId }))) }) {
                 lorecue.read.closeRecap(text.key)
@@ -112,7 +138,7 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
             }, top = 16)
             if (b.hasAudio) download(b)
             if (text != null) knowledge(b, text.key, text.itemId.ifEmpty { itemId })
-            chapters(b, progress?.time ?: 0.0)
+            chapters(b, time)
         }
     }
 
@@ -140,16 +166,19 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
         }, top = 4)
     }
 
-    private fun state(b: Book, shelf: ShelfBook): View = ctx.column {
-        add(ProgressLine(ctx).apply { fraction = shelf.fraction })
-        add(ctx.text(if (shelf.finished) s(R.string.finished) else Shelf.where(ctx, lorecue, shelf), Type.SMALL, R.color.ink_muted), top = 6)
+    private fun state(b: Book, shelf: ShelfBook, time: Double): View = ctx.column {
+        val said = if (shownPlaying) playingText(b, time) else if (shelf.finished) s(R.string.finished) else Shelf.where(ctx, lorecue, shelf)
+        stateLine = add(ProgressLine(ctx).apply { fraction = if (shownPlaying && b.duration > 0) (time / b.duration).toFloat() else shelf.fraction })
+        stateText = add(ctx.text(said, Type.SMALL, R.color.ink_muted), top = 6)
     }
 
     /** Only what is possible with this book is on offer. */
     private fun LinearLayout.actions(b: Book, shelf: ShelfBook) {
         val text = entry
         val restart = shelf.finished
-        if (b.hasAudio) {
+        if (shownPlaying) {
+            add(ctx.button(s(R.string.pause), Kind.FILLED, R.drawable.ic_pause) { host.player.pause() }, top = 20)
+        } else if (b.hasAudio) {
             val label = if (restart) R.string.listen_again else if (shelf.started && !shelf.readingOnly) R.string.listen_on else R.string.listen
             add(ctx.button(s(label), if (shelf.readingOnly) Kind.OUTLINED else Kind.FILLED, R.drawable.ic_headphones) {
                 if (restart) restartAudio(false) else host.listen(itemId)
@@ -282,7 +311,7 @@ internal class BookScreen(host: Shell, private val itemId: String) : Screen(host
             else -> if (now != null && begun) ctx.resources.getQuantityString(R.plurals.summaries_done, now.chapters, now.done, now.chapters) else s(R.string.summaries_make_text)
         }
         add(ctx.item(s(if (begun) R.string.summaries_go_on else R.string.summaries_make), second, R.drawable.ic_story) {
-            host.offerSummaries(key) { if (host.isCurrent(this@BookScreen)) render() }
+            host.open(SummaryScreen(host, key, book?.title.orEmpty(), book?.author.orEmpty()))
         })
     }
 

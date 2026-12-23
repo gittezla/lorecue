@@ -54,16 +54,18 @@ Somebody has to read the book first, and that is an AI. There are two ways, and 
 
 ### With an API key
 
-Enter a key of OpenAI, Anthropic (Claude) or OpenRouter on the setup page of your Lorecue server. Then choose a book there, or
-open it in the app as an admin, press Create summaries and characters and set a budget. The server shows an estimate first, and it does not start a chapter that would no longer fit. It has to estimate the
-tokens itself, so set a spending limit in your account at the provider as well. Any service that speaks the format of
+Choose OpenAI, Anthropic (Claude) or OpenRouter and enter your key, in the settings of the app under AI provider as an admin, or on the setup
+page of your Lorecue server. You can switch the provider and the model at any time, and the list of models shows roughly
+what a book costs with each. Then open a book and press Create summaries and characters. You see an estimate and the amount
+at which the server stops by itself. It has to estimate the tokens, so set a spending limit in your account at the provider
+as well. Any service that speaks the format of
 OpenAI should work too, so a model on your own hardware is possible.
 
 ### With a coding agent
 
 If you already pay for a plan that includes a coding agent, for example Claude Code, Codex or GitHub Copilot, it can read
 the book for you. Install [the skill](#the-skill-for-reading-books) from this repository and tell the agent which book you
-want. What it costs depends on how you are signed in there. With a plan it counts towards the limits of the plan, with an API key
+want. The app and the setup page have the instructions ready to copy. What it costs depends on how you are signed in there. With a plan it counts towards the limits of the plan, with an API key
 you pay for the tokens. The app and the server never see that account. Questions in the app still need an API key on the
 Lorecue server.
 
@@ -185,7 +187,7 @@ The calls between app and server are described in [docs/api.md](docs/api.md).
 
 ## State of the project
 
-This is version 0.5.0 and it is new. Lorecue comes from an app I made for myself and use with my own library. For this
+This is version 0.6.0 and it is new. Lorecue comes from an app I made for myself and use with my own library. For this
 version the design, the server and the setup were made anew, so expect rough edges.
 
 App and server have automated tests. The calls to OpenAI, Anthropic and OpenRouter have only been tested against stand-ins

@@ -5,15 +5,17 @@ part of a request. Every finished chapter is stored at once, so a job can stop a
 """
 import copy
 import json
+import math
 import threading
 
 from . import checks, net, prompts
 from .knowledge import Rejected
-from .providers import NAMES, ProviderError, most_tokens, no_usage, parse_json, tokens
+from .providers import NAMES, SUGGESTED, ProviderError, most_tokens, no_usage, parse_json, tokens
 from .store import dump, now_iso, random_token, read_json, say, write_json
 
 REPAIRS = 2                         # rounds of corrections for one chapter
 LONGEST = 24_000                    # output tokens for one chapter, reasoning included
+NOVEL = [20_000] * 25               # characters of the chapters of a usual novel, to compare models without a certain book
 SHORTEST = 5_000                    # with less than this left in the budget a chapter is not started
 ACTIVE = ("waiting", "running")
 KEPT = 50
@@ -108,18 +110,12 @@ class Reader:
         return [{"index": i, "title": c["title"], "characters": c["characters"], "reason": c["skip"]}
                 for i, c in enumerate(self.library.ready(key)["chapters"]) if c["skip"] and c["characters"] and i not in done]
 
-    def estimate(self, key, include=()):
-        """Simulates the conversation. Reasoning cannot be known in advance, so this is a guess and says so."""
-        plan = self._plan(key, include)
-        provider, model = self.client.chosen("read")
-        if not provider:
-            raise JobError("no_ai_key", "No AI provider is set up. This is done on the setup page.")
-        self.client.learn_prices(provider, model)
+    def _simulate(self, provider, model, chapters, before=0):
+        """(usage, US dollars or None) for reading chapters with so many characters, after some that are finished already."""
         limit, rules = self.settings.get("contextTokens"), tokens(provider, prompts.READER)
-        before = len(self.knowledge.entries(key))
         state = tokens(provider, min(limit * 0.8, 3000 * before))
         usage, cost, conversation = no_usage(), 0.0, 0
-        for n, (_, _, characters) in enumerate(plan):
+        for characters in chapters:
             entry = tokens(provider, min(14_000, 1500 + characters * 0.25))
             new, output = tokens(provider, characters + 200), int(entry * 1.8) + 500
             if not conversation or conversation + new + LONGEST / 3 > limit:
@@ -132,13 +128,40 @@ class Reader:
             for k in usage:
                 usage[k] += step[k]
             cost += self.client.prices.cost(provider, model, step) or 0
-        priced = self.client.prices.of(provider, model) is not None
+        return usage, cost if self.client.prices.of(provider, model) else None
+
+    def models(self, provider, key=""):
+        """The models of a provider that write text, each with a guess what it would cost to read this book, or a usual novel."""
+        names = self.client.models(provider)
+        chapters = [c for _, _, c in self._plan(key)] if key and self.library.ready(key) else []
+        before = len(self.knowledge.entries(key)) if chapters else 0
+        rows = []
+        for name in names:
+            cost = self._simulate(provider, name, chapters or NOVEL, before)[1] if self.client.prices.of(provider, name) else None
+            rows.append({"id": name, "usd": None if cost is None else round(cost, 2)})
+        return {"models": rows, "novel": not chapters, "suggested": SUGGESTED[provider]}
+
+    def _limit(self, provider, model, usage, cost):
+        """Where a job stops by itself. The guess can be half of what is needed, and the last chapter has to fit as well."""
+        if cost is None:
+            return 2 * sum(usage.values()) + 100_000
+        return math.ceil(100 * max(2 * cost, cost + self.client.prices.most(provider, model, 40_000, LONGEST))) / 100
+
+    def estimate(self, key, include=()):
+        """Simulates the conversation. Reasoning cannot be known in advance, so this is a guess and says so."""
+        plan = self._plan(key, include)
+        provider, model = self.client.chosen("read")
+        if not provider:
+            raise JobError("no_ai_key", "No AI provider is set up. This is done on the setup page.")
+        self.client.learn_prices(provider, model)
+        usage, cost = self._simulate(provider, model, [c for _, _, c in plan], len(self.knowledge.entries(key)))
+        priced = cost is not None
         date = "taken from OpenRouter just now" if provider == "openrouter" else f"as of {self.client.prices.date()}"
         note = (f"{len(plan)} chapters are left. This is a rough guess, real use can be half or twice as much." if plan
                 else "There is nothing left to read in this book.")
         note += f" Prices {date}." if priced else " No price is known for this model, so only tokens are shown and the budget is counted in tokens."
         return {"inputTokens": usage["input"] + usage["write"] + usage["read"], "outputTokens": usage["output"],
-                "usd": round(cost, 2) if priced else None, "model": model, "note": note, "provider": provider, "providerName": NAMES[provider], "chapters": len(plan),
+                "usd": round(cost, 2) if priced else None, "limit": self._limit(provider, model, usage, cost), "model": model, "note": note, "provider": provider, "providerName": NAMES[provider], "chapters": len(plan),
                 "leftOut": self._left_out(key)}
 
     def start(self, key, budget=None, budget_tokens=None, include=()):
@@ -284,7 +307,7 @@ class Reader:
             conversation.append({"role": "user", "content": message})
             stored = self._chapter(job, stop, system, conversation, index, language)
             if stored is None:
-                return "budget", "The budget is used up. A new job goes on with the next open chapter."
+                return "budget", "The limit was reached. You can go on with the next open chapter."
             # Only the final entry stays in the conversation, not the attempts before it
             conversation.append({"role": "assistant", "content": dump(stored).decode()})
             self._save(job, done=job["done"] + 1)

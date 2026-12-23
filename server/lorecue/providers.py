@@ -15,6 +15,8 @@ NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter
 URLS = {"anthropic": "https://api.anthropic.com", "openai": "https://api.openai.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
 KEY_OF = {"anthropic": "anthropic_api_key", "openai": "openai_api_key", "openrouter": "openrouter_api_key", "custom": "custom_api_key"}
 SUGGESTED = {"anthropic": "claude-opus-5-6", "openai": "gpt-6.2-sol", "openrouter": "anthropic/claude-sonnet-5.6", "custom": ""}
+# Lists of models also have some for pictures, speech and search, which cannot read a book
+OTHER_USE = re.compile(r"embed|whisper|tts|dall-e|image|moderation|realtime|audio|transcribe|rerank|guard", re.I)
 EFFORTS = ("", "low", "medium", "high")
 ANTHROPIC_VERSION = "2026-10-21"
 CHARS_PER_TOKEN = {"anthropic": 2.5}         # other tokenizers need fewer tokens for the same text
@@ -147,7 +149,18 @@ class Client:
         rows = [m for m in rows or [] if isinstance(m, dict) and isinstance(m.get("id"), str)]
         if provider == "openrouter":
             self.prices.live = {m["id"]: p for m in rows if (p := openrouter_price(m.get("pricing")))}
-        return sorted(m["id"] for m in rows)
+        return sorted(m["id"] for m in rows if not OTHER_USE.search(m["id"]))
+
+    def refuses(self, provider, key):
+        """True if the provider says that this key is not valid. If it cannot be asked just now, the key gets the benefit of the doubt."""
+        if provider == "custom":             # not every service of this kind has a list of models or looks at the key there
+            return False
+        path = {"anthropic": "/v1/models", "openrouter": "/key"}.get(provider, "/models")
+        headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION} if provider == "anthropic" else {"Authorization": "Bearer " + key}
+        try:
+            return net.get(self._base(provider) + path, headers, timeout=30).status == 401
+        except net.NetError:
+            return False
 
     def learn_prices(self, provider, model):
         """Asks OpenRouter once for its prices, a failure only means that no price is shown."""

@@ -33,7 +33,7 @@ Trouble with the key of an AI provider is never a 401, because the app would tak
 
 | Call | What |
 | --- | --- |
-| `GET /ping` | `{"service":"lorecue","version":"0.5.0","api":1}`, no sign-in |
+| `GET /ping` | `{"service":"lorecue","version":"0.6.0","api":1}`, no sign-in |
 | `GET /v1/books` | `{"books":[Book],"features":{"ask":true,"summaries":"start"}}` |
 | `GET /v1/books/{key}/text` | Text |
 | `GET /v1/books/{key}/images/{n}` | image file |
@@ -161,12 +161,21 @@ Reading a book with the configured API key costs money, so these calls need an a
 
 | Call | What |
 | --- | --- |
-| `GET /v1/jobs/estimate?key=…` | `{"chapters","inputTokens","outputTokens","usd","model","providerName","note","leftOut":[{"index","title","characters","reason"}]}` |
+| `GET /v1/jobs/estimate?key=…` | `{"chapters","inputTokens","outputTokens","usd","model","providerName","note","limit","leftOut":[{"index","title","characters","reason"}]}` |
 | `POST /v1/jobs` | body `{"key","budget","include":[index]}`. `include` names parts from `leftOut` that should be read as well |
 | `GET /v1/jobs` | progress and cost so far |
 | `DELETE /v1/jobs/{id}` | stop |
 
-A budget rests on a cautious estimate of the tokens and is not a guarantee.
+`limit` in the estimate is a sensible value for `budget`, or for `budgetTokens` if no price is known. A budget rests on a cautious estimate of the tokens and is not a guarantee.
 
 Models without a known price have `"usd": null` in the estimate. A job for them takes `budgetTokens` instead of `budget`.
 Knowledge made through a custom address is marked `"madeWith": "openai"`.
+
+An admin can also choose the AI. These calls never return a key.
+
+| Call | What |
+| --- | --- |
+| `GET /v1/ai` | `{"provider","providers":[{"id","name","ready","model","askModel"}]}` |
+| `PUT /v1/ai` | body `{"provider","model","askModel"}`, and only what is named changes. A provider without a key is refused |
+| `PUT /v1/ai/key` | body `{"provider","key"}`. The key is kept if the provider accepts it, and the provider is used from then on. The key of a custom address can only be entered on the setup page |
+| `GET /v1/ai/models?provider=…&key=…` | `{"models":[{"id","usd"}],"novel","suggested"}`. `usd` is a guess for the book `key`, or for a usual novel without it |

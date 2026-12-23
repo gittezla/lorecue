@@ -53,7 +53,7 @@ def test_budget_stops_before_it_is_exceeded(reader, ready, ai):
     ai.usage = (0, 0, 0, 5000)                               # 0.10 dollars each
     reader.start("story", budget=0.35)
     job = wait(reader, "budget")
-    assert job["spent"] == pytest.approx(0.3) and job["done"] == 3 and "budget" in job["message"]
+    assert job["spent"] == pytest.approx(0.3) and job["done"] == 3 and "limit" in job["message"]
     for spent, body in zip((0, 0.1, 0.2), ai.seen):               # even the longest possible answer would have fitted
         assert spent + body["max_tokens"] * 20 / 1e6 <= 0.35
     ai.usage = (0, 0, 0, 10)
@@ -78,7 +78,8 @@ def test_the_worst_answer_never_breaks_the_budget(reader, ai, budget):
 def test_unknown_price_needs_a_limit_in_tokens(reader, ready, ai):
     ready.settings.update(models={"anthropic": {"read": "brand-new"}})
     first = most_tokens(prompts.reader("en"), SCHEMA, ready.library.load("story").chapter(0))
-    assert reader.estimate("story")["usd"] is None
+    unknown = reader.estimate("story")
+    assert unknown["usd"] is None and unknown["limit"] > 2 * unknown["inputTokens"]
     with pytest.raises(JobError, match="budgetTokens"):
         reader.start("story", budget=5)
     ai.usage = (0, 0, 0, 5000)
@@ -132,6 +133,7 @@ def test_parts_that_are_left_out_can_be_read_as_well(reader, ready, ai, folder, 
 def test_estimate(reader, ready):
     first = reader.estimate("story")
     assert first["usd"] > 0 and first["inputTokens"] > 0 and first["outputTokens"] > 0 and "2026" in first["note"]
+    assert first["limit"] >= 2 * first["usd"]
     ready.knowledge.put("story", 0, entry(0), "agent")
     assert reader.estimate("story")["usd"] < first["usd"]
     ready.settings.update(provider="")

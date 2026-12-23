@@ -153,6 +153,13 @@ class App:
             return ""
         return "start" if self.client.chosen("read")[0] else "setup"
 
+    def ai(self):
+        """Which AI is chosen and what else could be, without any keys."""
+        chosen, models = self.settings.get("provider"), self.settings.get("models")
+        return {"provider": chosen if chosen in NAMES and self.client.ready(chosen) else "", "providers": [
+            {"id": p, "name": name, "ready": self.client.ready(p), "model": (models.get(p) or {}).get("read") or SUGGESTED[p],
+             "askModel": (models.get(p) or {}).get("ask") or SUGGESTED[p]} for p, name in NAMES.items()]}
+
     def state(self):
         library, settings = self.library, self.settings
         with library.lock:
@@ -233,6 +240,9 @@ class App:
                 raise Fail("bad_request", str(error)) from None
             if not libraries:
                 raise Fail("bad_request", "This key works, but its user sees no book library.")
+        provider = next((p for p, k in KEY_OF.items() if k == name), "")
+        if value and provider and self.client.refuses(provider, value):
+            raise Fail("bad_request", f"{NAMES[provider]} does not accept this key.")
         self.settings.set_key(name, value)
         if name == "audiobookshelf_api_key":
             self.library.poke(scan=True)
@@ -532,6 +542,54 @@ class Handler(BaseHTTPRequestHandler):
             raise Fail("bad_request", "include must be a list of chapter numbers.")
         self.reply(self.app.reader.start(key, body.get("budget"), body.get("budgetTokens"), include))
 
+    # -- choosing the AI, for the app of an admin
+
+    def get_ai(self):
+        self.owner()
+        self.reply(self.app.ai())
+
+    def put_ai(self):
+        """Takes provider, model and askModel. A provider without a key cannot be chosen, the app asks for the key first."""
+        self.owner()
+        app, body = self.app, self.json_body()
+        provider = body.get("provider", app.settings.get("provider"))
+        if provider not in NAMES:
+            raise Fail("bad_request", "There is no such provider.")
+        if not app.client.ready(provider):
+            raise Fail("bad_request", "There is no key for this provider yet.")
+        models = {ours: body[theirs] for ours, theirs in (("read", "model"), ("ask", "askModel")) if theirs in body}
+        kept = app.settings.get("models").get(provider) or {}
+        app.change_settings({"provider": provider, "models": {provider: {**kept, **models}}})
+        self.reply(app.ai())
+
+    def put_ai_key(self):
+        """The key goes in here and never out again."""
+        self.owner()
+        app, body = self.app, self.json_body()
+        provider = body.get("provider")
+        if provider not in KEY_OF or provider == "custom":
+            raise Fail("bad_request", "The key of this provider can only be entered on the setup page.")
+        if app.settings.key_source(KEY_OF[provider]) == "file":
+            raise Fail("bad_request", "This key comes from the keys folder of the server and is changed there.")
+        if not isinstance(body.get("key"), str) or not body["key"].strip():
+            raise Fail("bad_request", "The key is missing.")
+        app.set_key(KEY_OF[provider], body["key"])
+        app.change_settings({"provider": provider})
+        self.reply(app.ai())
+
+    def ai_models(self):
+        self.owner()
+        self.models()
+
+    def models(self):
+        provider, app = self.query.get("provider"), self.app
+        if provider not in NAMES or not app.client.ready(provider):
+            raise Fail("bad_request", "There is no key for this provider yet.")
+        try:
+            self.reply(app.reader.models(provider, self.query.get("key") or ""))
+        except ProviderError as error:
+            raise Fail("provider_error", str(error)) from None
+
     def delete_job(self, job):
         self.owner()
         self.reply(self.app.reader.stop(job))
@@ -625,15 +683,10 @@ class Handler(BaseHTTPRequestHandler):
         elif what == "token":
             self.reply({"token": app.settings.key("import_token"), "source": app.settings.key_source("import_token")})
         elif what == "estimate":
-            self.reply(app.reader.estimate(self.query.get("key") or ""))
+            include = [int(i) for i in (self.query.get("include") or "").split(",") if re.fullmatch(r"\d{1,6}", i)]
+            self.reply(app.reader.estimate(self.query.get("key") or "", include))
         elif what == "models":
-            provider = self.query.get("provider")
-            if provider not in NAMES or not app.client.ready(provider):
-                raise Fail("bad_request", "There is no key for this provider yet.")
-            try:
-                self.reply({"models": app.client.models(provider)})
-            except ProviderError as error:
-                raise Fail("provider_error", str(error)) from None
+            self.models()
 
     def cover(self, key):
         """An image element cannot send the header of the other calls, so the cookie and the origin have to do."""
@@ -699,6 +752,10 @@ ROUTES = [
     ("POST", r"/v1/jobs", "post_job"),
     ("GET", r"/v1/jobs/estimate", "estimate"),
     ("DELETE", rf"/v1/jobs/{KEY}", "delete_job"),
+    ("GET", r"/v1/ai", "get_ai"),
+    ("PUT", r"/v1/ai", "put_ai"),
+    ("PUT", r"/v1/ai/key", "put_ai_key"),
+    ("GET", r"/v1/ai/models", "ai_models"),
     ("GET", r"/v1/status", "status"),
     ("PUT", rf"/v1/books/{KEY}/transcript", "put_transcript"),
     ("GET", r"/", "home"),

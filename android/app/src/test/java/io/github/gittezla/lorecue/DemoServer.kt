@@ -115,6 +115,21 @@ class DemoServer(covers: DemoCovers? = null) : AutoCloseable {
             path.endsWith("/ask") -> onAsk(JSONObject(body))?.let { json(JSONObject().put("answer", it).put("chapter", "Search for Mr. Hyde")) }
                 ?: json(JSONObject().put("error", "provider").put("message", "The provider did not answer."), 502)
             path == "/v1/jobs/estimate" -> estimate?.let { json(it) } ?: json(JSONObject().put("error", "provider_error").put("message", "The provider refused the key."), 502)
+            path == "/v1/ai" || path == "/v1/ai/key" -> {
+                if (r.method == "PUT") JSONObject(body).let { b ->
+                    if (b.optString("key") == "wrong") return json(JSONObject().put("error", "bad_request").put("message", "OpenAI does not accept this key."), 400)
+                    provider = b.getString("provider")
+                    if (b.has("key")) keys += provider
+                    if (b.has("model")) model = b.getString("model")
+                    if (b.has("askModel")) askModel = b.getString("askModel")
+                }
+                json(JSONObject().put("provider", provider).put("providers", JSONArray(listOf("anthropic" to "Anthropic", "openai" to "OpenAI", "openrouter" to "OpenRouter", "custom" to "Custom address").map { (id, name) ->
+                    JSONObject().put("id", id).put("name", name).put("ready", id in keys).put("model", if (id == "openrouter") model else "").put("askModel", if (id == "openrouter") askModel else "")
+                })))
+            }
+            path == "/v1/ai/models" -> json(JSONObject().put("novel", r.url.queryParameter("key").isNullOrEmpty()).put("suggested", "writer/medium-model").put("models", JSONArray(listOf(
+                "writer/large-model" to 4.1, "writer/medium-model" to 0.84, "writer/small-model" to 0.004, "other/new-model" to null,
+            ).map { (id, usd) -> JSONObject().put("id", id).put("usd", usd ?: JSONObject.NULL) })))
             path == "/v1/jobs" && r.method == "POST" -> {
                 summaries = JSONObject().put("state", "waiting").put("done", 0).put("chapters", 10).put("job", "job-1")
                 json(JSONObject().put("id", "job-1"))
@@ -140,9 +155,19 @@ class DemoServer(covers: DemoCovers? = null) : AutoCloseable {
     @Volatile
     var summaryAccess = ""
 
+    @Volatile
+    var provider = "openrouter"
+    val keys = CopyOnWriteArrayList(listOf("openrouter"))
+
+    @Volatile
+    var model = "writer/medium-model"
+
+    @Volatile
+    var askModel = "writer/small-model"
+
     /** The answer to the question what a book would cost. null is a failure. */
     @Volatile
-    var estimate: JSONObject? = JSONObject().put("usd", 0.84).put("inputTokens", 90_000).put("outputTokens", 21_000).put("model", "small-model").put("providerName", "OpenRouter")
+    var estimate: JSONObject? = JSONObject().put("usd", 0.84).put("inputTokens", 90_000).put("outputTokens", 21_000).put("model", "small-model").put("providerName", "OpenRouter").put("limit", 1.68)
         .put("chapters", 10).put("leftOut", JSONArray().put(JSONObject().put("index", 0)))
 
     private fun texts(): JSONObject {

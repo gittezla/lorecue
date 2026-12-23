@@ -9,6 +9,7 @@ import androidx.core.view.isEmpty
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.gittezla.lorecue.MainActivity
 import io.github.gittezla.lorecue.R
+import io.github.gittezla.lorecue.core.SummaryAccess
 import io.github.gittezla.lorecue.data.ServerBackup
 import io.github.gittezla.lorecue.data.TextLoader
 import io.github.gittezla.lorecue.data.Theme
@@ -113,12 +114,12 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
             )
             if (lorecue.hasLore) {
                 val at = lorecue.backup.savedAt
-                section(
-                    R.string.lore_server,
+                section(R.string.lore_server, *listOfNotNull(
                     ctx.item(address(prefs.loreUrl), s(if (prefs.canAsk) R.string.lore_server_can_ask else R.string.lore_server_cannot_ask), lock(prefs.loreUrl)) { host.open(LoreServerScreen(host)) },
+                    if (prefs.summaryAccess != SummaryAccess.NONE) ctx.item(s(R.string.ai_title), s(R.string.ai_settings_text)) { host.open(AiScreen(host)) } else null,
                     ctx.item(s(R.string.backup_now), if (at > 0) s(R.string.backup_last, ctx.dayTime(at)) else s(R.string.backup_none)) { backUp() },
                     ctx.item(s(R.string.lore_server_remove)) { removeLoreServer() },
-                )
+                ).toTypedArray())
             } else section(R.string.lore_server, ctx.item(s(R.string.lore_server_set_up), s(R.string.lore_server_intro), color = R.color.accent) { host.open(LoreServerScreen(host)) })
 
             section(R.string.appearance, ctx.item(s(R.string.theme), value = s(themeName(prefs.theme))) { chooseTheme() })

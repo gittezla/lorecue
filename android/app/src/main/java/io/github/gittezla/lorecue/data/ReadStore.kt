@@ -3,6 +3,10 @@ package io.github.gittezla.lorecue.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import io.github.gittezla.lorecue.core.AiChoice
+import io.github.gittezla.lorecue.core.AiModel
+import io.github.gittezla.lorecue.core.AiModels
+import io.github.gittezla.lorecue.core.AiProvider
 import io.github.gittezla.lorecue.core.ApiException
 import io.github.gittezla.lorecue.core.AuthException
 import io.github.gittezla.lorecue.core.Backup
@@ -77,7 +81,21 @@ object ReadJson {
             provider = o.text("providerName"),
             chapters = o.optInt("chapters"),
             leftOut = o.optJSONArray("leftOut")?.length() ?: 0,
+            // Servers before 0.6.0 leave the limit to the app
+            limit = o.optDouble("limit").takeIf { it > 0 } ?: if (o.isNull("usd")) (o.getLong("inputTokens") + o.getLong("outputTokens")) * 2.0 else maxOf(o.getDouble("usd") * 2, 0.5),
         )
+    }
+
+    fun ai(body: String): AiChoice = JSONObject(body).let { o ->
+        val list = o.getJSONArray("providers")
+        AiChoice(o.text("provider"), (0 until list.length()).map { i ->
+            list.getJSONObject(i).let { AiProvider(it.text("id"), it.text("name"), it.optBoolean("ready"), it.text("model"), it.text("askModel")) }
+        })
+    }
+
+    fun models(body: String): AiModels = JSONObject(body).let { o ->
+        val list = o.getJSONArray("models")
+        AiModels((0 until list.length()).map { i -> list.getJSONObject(i).let { AiModel(it.text("id"), if (it.isNull("usd")) null else it.getDouble("usd")) } }, o.optBoolean("novel"), o.text("suggested"))
     }
 
     /** The knowledge about a book whose text has [sentences] sentences. */

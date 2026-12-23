@@ -162,6 +162,12 @@ def test_models_and_live_prices(client, app):
     assert openrouter_price({"prompt": "-1", "completion": "-1"}) is None and openrouter_price(None) is None
 
 
+def test_only_models_that_can_read_are_listed(client, ai):
+    names = ["gpt-6.2-sol", "text-embedding-3-large", "whisper-1", "gpt-image-2", "gpt-realtime", "omni-moderation"]
+    ai.handle = lambda *_: (200, {}, {"data": [{"id": n} for n in names]})
+    assert client.models("openai") == ["gpt-6.2-sol"]
+
+
 def test_prices(app):
     usage = {"input": 1_000_000, "write": 0, "read": 0, "output": 1_000_000}
     assert app.prices.cost("anthropic", "claude-opus-5-6", usage) == 24

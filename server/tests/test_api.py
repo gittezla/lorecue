@@ -13,14 +13,15 @@ from lorecue.auth import Auth
 
 
 def test_ping_needs_no_sign_in(http):
-    assert http("GET", "/ping") == (200, {"service": "lorecue", "version": "0.5.0", "api": 1})
+    assert http("GET", "/ping") == (200, {"service": "lorecue", "version": "0.6.0", "api": 1})
 
 
 CALLS = [("GET", "/v1/books"), ("GET", "/v1/books/story/text"), ("GET", "/v1/books/story/images/0"), ("GET", "/v1/books/story/knowledge"),
          ("POST", "/v1/books/story/ask"), ("GET", "/v1/backup"), ("POST", "/v1/backup")]
 WRITER = [("GET", "/v1/books/story/chapters"), ("GET", "/v1/books/story/chapters/0"), ("GET", "/v1/books/story/state?before=0"),
           ("PUT", "/v1/books/story/chapters/0/knowledge")]
-OWNER = [("GET", "/v1/jobs"), ("POST", "/v1/jobs"), ("DELETE", "/v1/jobs/x"), ("GET", "/v1/jobs/estimate?key=story")]
+OWNER = [("GET", "/v1/jobs"), ("POST", "/v1/jobs"), ("DELETE", "/v1/jobs/x"), ("GET", "/v1/jobs/estimate?key=story"),
+         ("GET", "/v1/ai"), ("PUT", "/v1/ai"), ("PUT", "/v1/ai/key"), ("GET", "/v1/ai/models?provider=openai")]
 COMMAND = [("GET", "/v1/status"), ("PUT", "/v1/books/story/transcript")]
 
 
@@ -198,6 +199,30 @@ def test_jobs_calls(ready, http, ai):
     assert status == 200 and http("GET", "/v1/jobs", token="admin-token")[1]["jobs"][0]["id"] == job["id"]
     assert http("DELETE", f"/v1/jobs/{job['id']}", token="admin-token")[1]["state"] == "stopped"
     assert http("DELETE", "/v1/jobs/nothing", token="admin-token")[0] == 404
+
+
+def test_an_admin_chooses_the_ai_in_the_app(ready, http, ai):
+    def put(path, body):
+        return http("PUT", path, body, token="admin-token")
+    status, body = http("GET", "/v1/ai", token="admin-token")
+    assert status == 200 and body["provider"] == "" and [p["id"] for p in body["providers"]] == ["anthropic", "openai", "openrouter", "custom"]
+    assert put("/v1/ai", {"provider": "openrouter"})[0] == 400 and put("/v1/ai", {"provider": "me"})[0] == 400
+    assert put("/v1/ai/key", {"provider": "custom", "key": "x"})[0] == 400 and put("/v1/ai/key", {"provider": "openai", "key": " "})[0] == 400
+    ai.refused = "wrong-key"
+    for provider in ("openrouter", "openai", "anthropic"):
+        status, body = put("/v1/ai/key", {"provider": provider, "key": "wrong-key"})
+        assert status == 400 and "does not accept" in body["message"] and not ready.settings.key(provider + "_api_key")
+    status, body = put("/v1/ai/key", {"provider": "openrouter", "key": "very-hidden"})
+    assert status == 200 and body["provider"] == "openrouter" and "very-hidden" not in json.dumps(body)
+    put("/v1/ai/key", {"provider": "openai", "key": "other"})
+    assert put("/v1/ai", {"provider": "openrouter", "model": "big"})[1]["providers"][2]["model"] == "big"
+    assert put("/v1/ai", {"askModel": "small"})[1]["providers"][2]["model"] == "big"                    # the other choice stays
+    assert ready.settings.get("models")["openrouter"] == {"read": "big", "ask": "small"}
+    for path in ("/v1/ai/models?provider=openrouter", "/v1/ai/models?provider=openrouter&key=story"):
+        status, body = http("GET", path, token="admin-token")
+        assert [m["id"] for m in body["models"]] == ["big", "small"] and body["models"][0]["usd"] is not None and body["models"][1]["usd"] is None
+        assert body["novel"] == ("story" not in path)
+    assert http("GET", "/v1/ai/models?provider=anthropic", token="admin-token")[0] == 400
 
 
 def test_backup_per_user(app, http):

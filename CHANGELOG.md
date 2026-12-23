@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- An admin can choose the AI provider and the models in the settings of the app and enter a key there. Switching takes one tap, and saved keys stay
+- The list of models can be searched and shows roughly what a book costs with each
+- The page for new summaries explains what you get and shows a price instead of asking for a budget. The server stops by itself at an amount you can see
+- The same page has instructions for Claude Code, Codex and other coding agents, ready to copy or send. They read the book with your own plan, without API costs
+- The AI page of the server is rebuilt in the same way
+- The page of a book shows Pause and the running time while the book plays
+
 ## 0.5.0
 
 - A book without summaries now says so, and an admin can have them made right there in the app. It shows what that would cost, asks for a budget and shows the progress

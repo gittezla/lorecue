@@ -170,12 +170,16 @@ class FakeAi(Server):
     def __init__(self, reply=lambda body: "An answer."):
         super().__init__()
         self.reply, self.usage, self.cost = reply, (1000, 200, 3000, 500), None      # input, cache write, cache read, output
-        self.seen = []
+        self.seen, self.refused = [], ""                     # refused is a key that does not work
 
     def handle(self, method, path, headers, body):
+        if self.refused and self.refused in headers.get("Authorization", "") + headers.get("x-api-key", ""):
+            return 401, {}, {"error": {"message": "invalid"}}
         if path.endswith("/models") or "/models?" in path:
             return 200, {}, {"data": [
                 {"id": "big", "pricing": {"prompt": "0.000002", "completion": "0.00001", "input_cache_read": "0.0000001"}}, {"id": "small"}]}
+        if path.endswith("/key"):
+            return 200, {}, {"data": {}}
         body = json.loads(body)
         self.seen.append(body)
         text = self.reply(body)

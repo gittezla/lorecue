@@ -56,10 +56,25 @@ enum class SummaryAccess { NONE, SETUP, START }
 data class ServerFeatures(val ask: Boolean = false, val summaries: SummaryAccess = SummaryAccess.NONE)
 
 /** What it would cost to have the rest of a book read. [usd] is null if no price is known for the [model]. */
-data class SummaryEstimate(val usd: Double?, val tokens: Long, val model: String, val provider: String, val chapters: Int, val leftOut: Int) {
-    /** Enough room for a guess that can be off by half. In US dollars, or in tokens without a price. */
-    val budget: Double get() = if (usd != null) maxOf(0.5, usd * 1.5) else tokens * 1.5
+data class SummaryEstimate(
+    val usd: Double?, val tokens: Long, val model: String, val provider: String, val chapters: Int, val leftOut: Int,
+    /** Where the server stops by itself, because the guess can be wrong. In US dollars, or in tokens without a price. */
+    val limit: Double,
+)
+
+/** An AI provider the server can use. [ready] is false as long as its key is missing. */
+data class AiProvider(val id: String, val name: String, val ready: Boolean, val model: String, val askModel: String)
+
+/** The AI of the server. [provider] is empty if none is in use. */
+data class AiChoice(val provider: String, val providers: List<AiProvider>) {
+    val current: AiProvider? get() = providers.firstOrNull { it.id == provider }
 }
+
+/** A model and a guess what a book would cost with it, null if no price is known. */
+data class AiModel(val id: String, val usd: Double?)
+
+/** The models of a provider. The guesses are for a usual novel ([novel]) or for a certain book. */
+data class AiModels(val models: List<AiModel>, val novel: Boolean, val suggested: String)
 
 /** An image in the text, width and height in pixels. */
 data class ReadImage(val width: Int, val height: Int)

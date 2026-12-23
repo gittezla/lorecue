@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const number = new Intl.NumberFormat("en");
 const PAGE = 100;
 const TABS = ["overview", "books", "ai", "connection"];
-let state = null, tab = "", opened = "", shown = PAGE, timer = 0, estimate = null, asking = "";
+let state = null, tab = "", opened = "", shown = PAGE, timer = 0, estimate = null, asking = "", refused = "";
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -68,6 +68,7 @@ const plural = (n, one, many) => number.format(n) + " " + (n === 1 ? one : many)
 
 function showLogin() {
   clearTimeout(timer);
+  $("picker").close();
   $("book").close();
   $("app").hidden = true;
   $("login").hidden = false;
@@ -132,10 +133,7 @@ async function begin() {
 const STORY = "An AI reads the book chapter by chapter. The app then shows summaries, characters and places, and never more than you have read or heard.";
 
 // A provider with a key, so that the server can read books by itself
-function canRead() {
-  const p = state.settings.provider;
-  return p === "custom" ? !!state.settings.customUrl : !!(p && state.keys[p + "_api_key"]);
-}
+const canRead = () => !!state.settings.provider && usable(state.settings.provider);
 
 function drawStory(known) {
   const jobs = state.jobs.filter(j => j.state === "waiting" || j.state === "running"), ready = state.books.filter(b => b.ready), can = canRead();
@@ -181,7 +179,7 @@ function drawOverview() {
     .map(([name, value]) => el("div", { className: "card" }, el("dt", { textContent: name }), el("dd", { textContent: number.format(value) }))));
 
   $("own-address").textContent = location.origin;
-  const name = state.providers[s.provider], hasKey = s.provider === "custom" || !!state.keys[s.provider + "_api_key"];
+  const name = state.providers[s.provider], hasKey = canRead();
   const rows = [
     !keyed ? ["bad", "Audiobookshelf", "The API key is missing.", go("Enter the key", "connection")]
       : scan.error ? ["bad", "Audiobookshelf", scan.error, go("Connection", "connection")]
@@ -286,18 +284,19 @@ $("transcribe-all").onchange = e => act(e.target, () => call("POST", "settings",
 
 // -- one book
 
-// story goes straight to the summaries and asks for the estimate
+// story goes straight to the summaries
 function openBook(key, story) {
   opened = key;
   estimate = null;
+  refused = "";
   delete last.book;
   $("book-error").textContent = "";
-  $("budget").value = "";
+  $("agent-text").hidden = true;
   drawBook();
   $("book").showModal();
-  if (!story) return;
-  $("book-knowledge").scrollIntoView({ block: "center" });
-  if (canRead()) askEstimate();
+  if (story) $("book-knowledge").scrollIntoView({ block: "center" });
+  const b = state.books.find(x => x.key === key);
+  if (b && canRead() && b.ready && (b.known < b.chapters || b.leftOut)) askEstimate();
 }
 
 function button(text, work, done, primary) {
@@ -311,7 +310,7 @@ function drawBook() {
   $("book-author").textContent = b.author;
   $("book-problem").textContent = b.problem;
   const job = state.jobs.find(j => j.key === b.key), active = job && (job.state === "running" || job.state === "waiting");
-  if (!changed("book", b, job, estimate, asking, canRead())) return;
+  if (!changed("book", b, job, estimate, asking, refused, state.settings, state.keys)) return;
   const transcribe = (on, again) => () => call("POST", "transcribe", { key: b.key, on, again });
   const buttons = [];
   let line = "This book has no audio. The app shows it as an e-book.";
@@ -327,27 +326,18 @@ function drawBook() {
   $("book-transcript").textContent = line;
   $("book-transcript-buttons").replaceChildren(...buttons);
 
-  const missing = b.ready && b.known < b.chapters, can = canRead();
-  $("book-knowledge").textContent = !b.ready ? "The text is not ready yet." : !b.known ? "This book has none yet. " + STORY
+  const missing = b.ready && b.known < b.chapters;
+  $("book-knowledge").textContent = !b.ready ? "The text is not ready yet." : !b.known ? "This book has none yet. An AI reads it chapter by chapter, and then you get this."
     : b.known >= b.chapters ? "All " + b.chapters + " chapters are done." : b.known + " of " + b.chapters + " chapters are done.";
   const more = [];
-  if (active) more.push(button("Stop reading", () => call("POST", "stop", { id: job.id })));
-  else if (missing && !can) more.push(el("button", { type: "button", className: "primary", textContent: "Enter an API key", onclick: () => { $("book").close(); open("ai"); } }));
-  else if (can && !(estimate && estimate.key === b.key) && (missing || b.ready && b.leftOut)) {
-    more.push(el("button", { type: "button", className: missing ? "primary" : "", textContent: missing ? b.known ? "Continue" : "Create summaries" : "Read the parts that were left out", onclick: () => askEstimate() }));
-  }
+  if (active) more.push(button("Stop", () => call("POST", "stop", { id: job.id })));
   if (b.known && !active) more.push(el("button", { type: "button", textContent: "Remove the summaries", onclick: e => {
     if (confirm("Remove the summaries, characters and places of " + b.title + "? Making them again costs money or plan usage.")) act(e.target, () => call("POST", "forget", { key: b.key }));
   } }));
   $("book-knowledge-buttons").replaceChildren(...more);
-  const asked = estimate && !active && estimate.key === b.key;
-  $("book-budget").hidden = !asked;
-  $("book-left-out").hidden = !asked || !estimate.leftOut.length;
-  $("left-out-list").replaceChildren(...(asked ? estimate.leftOut.map(c => el("label", { className: "check" },
-    el("input", { type: "checkbox", value: c.index }), " " + c.title + ", " + number.format(c.characters) + " characters, " + c.reason)) : []));
-  $("book-estimate").textContent = active ? jobLine(job) : asked ? estimateLine()
-    : asking === b.key ? "Working out what it would cost." : missing && !can ? "The other way is a coding agent with your own plan, such as Claude Code or Codex. The page AI has the token for it."
-    : job && job.message && missing ? job.message : "";
+  $("book-estimate").textContent = active ? jobLine(job) + ". You can close this page, the server goes on by itself." : job && job.message && missing ? job.message : "";
+  $("book-offer").hidden = active || !(missing || b.ready && b.leftOut);
+  drawOffer(b, missing);
 
   $("book-pair").hidden = !b.paired;
   if (b.paired) $("book-pair-line").textContent = "The text comes from another item in your library with the same title" + (b.manual ? ", chosen by you." : " and author.");
@@ -357,37 +347,77 @@ function rounded(tokens) {
   return number.format(Math.max(1, Math.round(tokens / 1000)) * 1000);
 }
 
-function estimateLine() {
-  const cost = estimate.usd === null ? "" : "About " + money(estimate.usd) + ". ";
-  return cost + "Roughly " + rounded(estimate.inputTokens) + " input and " + rounded(estimate.outputTokens) + " output tokens with " + estimate.model + ". " + estimate.note;
+// The two ways to get summaries. The amount is only a guess, so the server stops by itself at a limit that is shown
+function drawOffer(b, missing) {
+  const can = canRead(), found = can && estimate && estimate.key === b.key ? estimate : null, provider = state.providers[state.settings.provider];
+  $("offer-model").textContent = !can ? "The server reads the book by itself. For this it needs a key of OpenAI, Anthropic or OpenRouter."
+    : provider + ", " + (found ? found.model : chosenModel("read"));
+  $("offer-cost").textContent = found ? (found.usd === null ? "About " + rounded(found.inputTokens + found.outputTokens) + " tokens" : "About " + money(found.usd)) : asking === b.key ? "Working out the price" : refused;
+  $("offer-cost").classList.toggle("error", !found && !!refused);
+  $("offer-more").textContent = !found ? "" : (missing ? plural(found.chapters, "chapter is", "chapters are") + " left. " : "")
+    + (found.usd === null ? "No price is known for this model. It stops by itself at " + rounded(found.limit) + " tokens." : "This is a rough guess. It stops by itself at " + money(found.limit) + ".");
+  const left = found ? found.leftOut : [];
+  $("book-left-out").hidden = !left.length;
+  $("left-out-title").textContent = plural(left.length, "part is", "parts are") + " left out";
+  $("left-out-list").replaceChildren(...left.map(c => el("label", { className: "check" },
+    el("input", { type: "checkbox", value: c.index }), " " + c.title + ", " + number.format(c.characters) + " characters, " + c.reason)));
+  $("offer-buttons").replaceChildren(...(!can ? [toAi("Enter an API key", true)] : [
+    found ? el("button", { type: "button", className: "primary", textContent: !missing ? "Read the ticked parts" : b.known ? "Continue" : "Create summaries", onclick: startJob }) : "",
+    el("button", { type: "button", textContent: "Change model", onclick: () => pick("read", b.key) }), toAi("Other provider")].filter(Boolean)));
+}
+
+function toAi(text, primary) {
+  return el("button", { type: "button", className: primary ? "primary" : "", textContent: text, onclick: () => { $("book").close(); open("ai"); } });
 }
 
 async function askEstimate() {
   const key = asking = opened;
-  $("book-error").textContent = "";
+  estimate = null;
+  refused = "";
   drawBook();
   try {
     const found = await call("GET", "estimate?key=" + encodeURIComponent(key));
-    if (opened !== key) return;
-    estimate = { ...found, key };
-    const usd = estimate.usd !== null;
-    $("budget-label").textContent = usd ? "Budget in US dollars" : "Budget in tokens";
-    $("budget").step = usd ? "0.1" : "10000";
-    $("budget").value = usd ? Math.max(0.5, estimate.usd * 1.5).toFixed(2) : Math.round((estimate.inputTokens + estimate.outputTokens) * 1.5);
+    if (opened === key) estimate = { ...found, key };
   } catch (error) {
-    if (opened === key) $("book-error").textContent = error.message;
+    if (opened === key) refused = error.message;
   } finally {
     if (asking === key) asking = "";
     if (opened) drawBook();
   }
 }
 
-$("start-job").onclick = e => act(e.target, async () => {
-  const value = Number($("budget").value);
+function startJob(event) {
   const include = [...document.querySelectorAll("#left-out-list input:checked")].map(x => Number(x.value));
-  await call("POST", "job", { key: opened, include, ...(estimate.usd === null ? { budgetTokens: value } : { budget: value }) });
-  estimate = null;
-});
+  if (!estimate.chapters && !include.length) {
+    $("book-left-out").open = true;
+    $("book-error").textContent = "Tick at least one of the parts that are left out.";
+    return;
+  }
+  act(event.target, async () => {
+    // Ticked parts make the book longer, so the limit grows with them
+    const found = include.length ? await call("GET", "estimate?key=" + encodeURIComponent(opened) + "&include=" + include.join(",")) : estimate;
+    await call("POST", "job", { key: opened, include, ...(found.usd === null ? { budgetTokens: found.limit } : { budget: found.limit }) });
+    estimate = null;
+  });
+}
+
+function agentText(b) {
+  return "Read the book \"" + b.title + "\"" + (b.author ? " by " + b.author : "") + " for my Lorecue server at " + location.origin + ".\n\n"
+    + "Use the read-book skill of Lorecue. If you do not have it yet, install it from the GitHub repository gittezla/lorecue, the README says how. "
+    + "If the skill is not connected to my server yet, show me the setup command and I will run it in my own terminal. "
+    + "It asks for the import token, which I find on " + location.origin + "/setup under AI. Do not ask for the token in the chat.";
+}
+
+$("copy-agent").onclick = async () => {
+  const box = $("agent-text"), text = agentText(state.books.find(x => x.key === opened));
+  box.value = text;
+  box.hidden = false;
+  box.select();
+  // Without HTTPS a browser does not offer the clipboard to a page, the old way still works there
+  const copied = navigator.clipboard ? await navigator.clipboard.writeText(text).then(() => true, () => false) : document.execCommand("copy");
+  $("copy-agent").textContent = copied ? "Copied" : "Copy the text below";
+  setTimeout(() => { $("copy-agent").textContent = "Copy the instructions"; }, 4000);
+};
 $("unpair").onclick = e => act(e.target, () => call("POST", "pair", { key: opened, ebook: "" }), "The e-book was disconnected. You can choose another one in the list of audiobooks without an EPUB.");
 $("book-close").onclick = () => $("book").close();
 $("book").onclose = () => { opened = ""; };
@@ -396,17 +426,33 @@ $("book").onclose = () => { opened = ""; };
 
 function jobLine(j) {
   const used = j.usage.input + j.usage.write + j.usage.read + j.usage.output;
-  const cost = j.spent === null ? number.format(used) + " of " + number.format(j.budgetTokens) + " tokens" : money(j.spent) + " of " + money(j.budget);
-  const name = { waiting: "Waiting", running: "Reading" + (j.current ? " " + j.current : ""), done: "Finished", stopped: "Stopped", budget: "Budget used up", failed: "Failed" }[j.state];
+  const cost = j.spent === null ? number.format(used) + " tokens" : money(j.spent);
+  const name = { waiting: "Waiting", running: "Reading" + (j.current ? " " + j.current : ""), done: "Finished", stopped: "Stopped", budget: "Stopped at the limit", failed: "Failed" }[j.state];
   return name + ", " + j.done + " of " + j.chapters + " chapters, " + cost + " used";
 }
 
+const KEY = { anthropic: "anthropic_api_key", openai: "openai_api_key", openrouter: "openrouter_api_key", custom: "custom_api_key" };
+const usable = p => p === "custom" ? !!state.settings.customUrl : !!state.keys[KEY[p]];
+const chosenModel = purpose => (state.settings.models[state.settings.provider] || {})[purpose] || state.suggested[state.settings.provider] || "";
+
+// The provider whose fields are open. Usually the one in use, or one that still needs its key
+let looking = "";
+
 function drawAi() {
-  const s = state.settings, provider = $("provider").value, name = { anthropic: "anthropic_api_key", openai: "openai_api_key", openrouter: "openrouter_api_key", custom: "custom_api_key" }[provider];
-  const source = name ? state.keys[name] : "";
-  $("ai-key").placeholder = source === "file" ? "Comes from the keys folder" : source === "page" ? "Saved, enter a new one to replace it" : provider === "custom" ? "Only if the address needs one" : "Not set";
-  $("ai-key").disabled = $("save-ai-key").disabled = !provider || source === "file";
-  for (const node of document.querySelectorAll(".custom-only")) node.hidden = provider !== "custom";
+  const s = state.settings, p = looking || s.provider, source = p ? state.keys[KEY[p]] : "";
+  if (changed("providers", s, state.keys, p)) {
+    $("providers").replaceChildren(...Object.entries(state.providers).map(([id, name]) => choice(name,
+      id === s.provider && usable(id) ? "In use" : usable(id) ? "Ready" : id === "custom" ? "No address yet" : "No key yet", id === p, () => chooseProvider(id), true)));
+    $("provider-box").hidden = !p;
+    $("custom-row").hidden = p !== "custom";
+    $("ai-key").placeholder = source === "file" ? "Comes from the keys folder" : source === "page" ? "Saved, enter a new one to replace it" : p === "custom" ? "Only if the address needs one" : "Paste your key";
+    $("ai-key").disabled = $("save-ai-key").disabled = source === "file";
+    $("save-ai-key").className = source ? "" : "primary";
+    $("model-rows").hidden = p !== s.provider || !usable(p);
+    $("model-read").textContent = chosenModel("read") || "None yet";
+    $("model-ask").textContent = chosenModel("ask") || "None yet";
+    $("no-provider").hidden = !s.provider;
+  }
   $("ask-today").textContent = "Today " + (state.today.usd ? money(state.today.usd) + " and " : "") + number.format(state.today.tokens) + " tokens were used for questions."
     + (s.provider && s.provider !== "openrouter" && s.provider !== "custom" ? " Prices are from " + state.prices + "." : "");
   if (changed("jobs", state.jobs)) $("job-list").replaceChildren(...(state.jobs.length ? state.jobs.map(j => {
@@ -416,17 +462,26 @@ function drawAi() {
   }) : [el("p", { className: "muted", textContent: "No book has been read yet. Choose one under Books to start." })]));
 }
 
-function modelFields() {
-  const p = $("provider").value, chosen = state.settings.models[p] || {};
-  $("model-read").value = chosen.read || state.suggested[p] || "";
-  $("model-ask").value = chosen.ask || state.suggested[p] || "";
-  $("models").replaceChildren();
+// A line that can be chosen, with a mark in front if it is the current one
+function choice(name, value, current, onclick, radio) {
+  const line = el("button", { type: "button", className: "choice", onclick },
+    el("span", { className: "mark" }), el("span", { className: "name", textContent: name }), el("span", { className: "muted", textContent: value }));
+  if (radio) line.setAttribute("role", "radio");
+  line.setAttribute(radio ? "aria-checked" : "aria-pressed", String(current));
+  return line;
+}
+
+function chooseProvider(p) {
+  looking = p;
+  $("ai-key").value = "";
+  notice("");
+  if (usable(p) && p !== state.settings.provider) return act(null, () => call("POST", "settings", { provider: p }), state.providers[p] + " is used from now on.");
+  drawAi();
+  if (!usable(p)) $(p === "custom" ? "custom-url" : "ai-key").focus();
 }
 
 function fillForms() {
   const s = state.settings;
-  $("provider").replaceChildren(el("option", { value: "", textContent: "None" }), ...Object.entries(state.providers).map(([id, name]) => el("option", { value: id, textContent: name })));
-  $("provider").value = s.provider;
   $("custom-url").value = s.customUrl;
   $("effort").value = s.effort;
   $("language").value = s.language;
@@ -434,28 +489,78 @@ function fillForms() {
   $("ask-enabled").checked = s.askEnabled;
   $("ask-usd").value = s.askDailyUsd;
   $("ask-tokens").value = s.askDailyTokens;
-  modelFields();
   drawAi();
 }
 
-$("provider").onchange = () => { modelFields(); drawAi(); };
+$("save-custom").onclick = e => {
+  const customUrl = $("custom-url").value.trim();
+  act(e.target, () => call("POST", "settings", { customUrl, ...(customUrl ? { provider: "custom" } : {}) }), "The address is saved.");
+};
+$("no-provider").onclick = e => { looking = ""; act(e.target, () => call("POST", "settings", { provider: "" }), "No provider is used from now on. The saved keys stay."); };
+$("save-ai").onclick = e => act(e.target, () => call("POST", "settings", { effort: $("effort").value, language: $("language").value.trim().toLowerCase(), contextTokens: Number($("context").value) }), "Saved.");
+$("save-ai-key").onclick = e => {
+  const p = looking || state.settings.provider;
+  act(e.target, async () => {
+    if (!$("ai-key").value.trim()) throw new Error("Paste the key first.");
+    await call("POST", "key", { name: KEY[p], value: $("ai-key").value });
+    $("ai-key").value = "";
+    if (p !== "custom" || state.settings.customUrl) await call("POST", "settings", { provider: p });
+  }, "The key is saved, and " + state.providers[p] + " is used from now on.");
+};
 
-function aiSettings() {
-  const p = $("provider").value;
-  return { provider: p, customUrl: $("custom-url").value.trim(), effort: $("effort").value, language: $("language").value.trim().toLowerCase(), contextTokens: Number($("context").value),
-    models: p ? { [p]: { read: $("model-read").value.trim(), ask: $("model-ask").value.trim() } } : {} };
+// -- choosing a model
+
+let picking = null;
+
+// key is the book the prices should be for, without one they are for a usual novel
+async function pick(purpose, key) {
+  const provider = state.settings.provider, mine = picking = { purpose, key: key || "", rows: [], current: chosenModel(purpose) };
+  $("picker-title").textContent = purpose === "read" ? "Model for summaries" : "Model for questions";
+  $("picker-note").textContent = "Loading the models of " + state.providers[provider];
+  $("picker-search").value = $("picker-error").textContent = "";
+  drawPicker();
+  $("picker").showModal();
+  try {
+    const found = await call("GET", "models?provider=" + encodeURIComponent(provider) + (key ? "&key=" + encodeURIComponent(key) : ""));
+    if (picking !== mine) return;
+    mine.rows = found.models;
+    mine.suggested = found.suggested;
+    $("picker-note").textContent = purpose === "ask" ? "A question costs very little with most models."
+      : (found.novel ? "The amounts are a rough guess for a usual novel." : "The amounts are a rough guess for this book.") + " Larger models make fewer mistakes.";
+  } catch (error) {
+    if (picking !== mine) return;
+    $("picker-note").textContent = "";
+    $("picker-error").textContent = error.message + " You can also type the name of a model.";
+  }
+  drawPicker();
 }
-$("save-ai").onclick = e => act(e.target, () => call("POST", "settings", aiSettings()), "Saved.");
-$("save-ai-key").onclick = e => act(e.target, async () => {
-  await call("POST", "settings", aiSettings());
-  await call("POST", "key", { name: $("provider").value + "_api_key", value: $("ai-key").value });
-  $("ai-key").value = "";
-}, "The key is saved.");
-$("load-models").onclick = e => act(e.target, async () => {
-  const { models } = await call("GET", "models?provider=" + encodeURIComponent($("provider").value));
-  $("models").replaceChildren(...models.map(m => el("option", { value: m })));
-  return models;
-}).then(models => models && notice(plural(models.length, "model", "models") + " found. Click into one of the model fields and type a part of the name."));
+
+function drawPicker() {
+  const text = $("picker-search").value.trim(), first = m => m.id === picking.current ? 0 : m.id === picking.suggested ? 1 : 2;
+  const rows = picking.rows.filter(m => m.id.toLowerCase().includes(text.toLowerCase())).sort((a, b) => first(a) - first(b));
+  const cost = m => picking.purpose === "ask" ? "" : m.usd === null ? "price unknown" : m.usd < 0.01 ? "under 1 cent" : "about " + money(m.usd);
+  $("picker-list").replaceChildren(
+    ...rows.slice(0, 200).map(m => choice(m.id, [m.id === picking.suggested ? "suggested" : "", cost(m)].filter(Boolean).join(", "), m.id === picking.current, () => takeModel(m.id))),
+    text && !rows.some(m => m.id === text) ? choice("Use the name " + text, "", false, () => takeModel(text)) : "");
+}
+
+async function takeModel(name) {
+  const p = state.settings.provider, book = picking.key;
+  try {
+    await call("POST", "settings", { models: { [p]: { ...state.settings.models[p], [picking.purpose]: name } } });
+    $("picker").close();
+    await refresh();
+    if (book && opened === book) askEstimate();
+  } catch (error) {
+    $("picker-error").textContent = error.message;
+  }
+}
+
+$("pick-read").onclick = () => pick("read");
+$("pick-ask").onclick = () => pick("ask");
+$("picker-search").oninput = drawPicker;
+$("picker-close").onclick = () => $("picker").close();
+$("picker").onclose = () => { picking = null; };
 $("save-ask").onclick = e => act(e.target, () => call("POST", "settings", { askEnabled: $("ask-enabled").checked, askDailyUsd: Number($("ask-usd").value), askDailyTokens: Number($("ask-tokens").value) }), "Saved.");
 
 $("show-token").onclick = async e => {

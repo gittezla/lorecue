@@ -147,9 +147,10 @@ allow that instead of working around it.
 From then on "read Dr. Jekyll and Mr. Hyde for Lorecue" is enough. A novel uses a noticeable share of the plan's limits,
 so do not start one without being asked.
 
-The second way is an API key of Anthropic, OpenAI or OpenRouter. The user enters it on the setup page under AI, presses
-Create next to a book there or in the app, looks at the estimate and sets a budget. This costs money, so never start it yourself. The budget rests
-on an estimate, so tell the user to set a spending limit at the provider as well.
+The second way is an API key of Anthropic, OpenAI or OpenRouter. The user enters it on the setup page under AI or in
+the settings of the app, and presses Create next to a book. The page shows an estimate and the amount at which the server
+stops by itself. This costs money, so never start it yourself. The limit rests on an estimate, so tell the user to set a
+spending limit at the provider as well.
 
 Questions in the app always need this second way, even if an agent has read the book.
 

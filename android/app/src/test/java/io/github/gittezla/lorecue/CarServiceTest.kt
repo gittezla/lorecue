@@ -15,6 +15,8 @@ import io.github.gittezla.lorecue.core.Track
 import io.github.gittezla.lorecue.playback.CoverProvider
 import io.github.gittezla.lorecue.playback.PlaybackService
 import io.github.gittezla.lorecue.playback.ResumeReceiver
+import io.github.gittezla.lorecue.ui.BookScreen
+import io.github.gittezla.lorecue.ui.PlayerLink
 import java.io.FileNotFoundException
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -254,6 +256,26 @@ class CarServiceTest {
     private fun play(s: PlaybackService) {
         browser.play()
         settle { !s.starting && s.wantsToPlay }
+    }
+
+    /** Whoever leaves the app and opens the page of the book again sees it playing and can pause it there. */
+    @Test
+    fun theBookPageFollowsThePlayback(): Unit = ScreenRig(signedIn = false).use { rig ->
+        val s = loaded()
+        play(s)
+        PlayerLink::class.java.getDeclaredField("controller").apply { isAccessible = true }.set(rig.shell.player, browser)
+        val screen = rig.open { BookScreen(it, "one") }
+        fun has(start: String) = rig.texts().any { it.startsWith(start) }
+        assertTrue("Pause" in rig.texts() && "Continue listening" !in rig.texts())
+        assertTrue(has("Part 3 \u00b7 25:0"))
+        s.seekBook(1900.0)
+        settle { s.position() > 1890 }
+        screen.onTick()
+        assertTrue(rig.texts().toString(), has("Part 4 \u00b7 31:4"))
+        rig.tap("Pause")
+        settle { !s.wantsToPlay }
+        screen.onTick()
+        assertTrue("Continue listening" in rig.texts())
     }
 
     /** As if it had been paused two hours ago. */

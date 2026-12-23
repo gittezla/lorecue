@@ -42,15 +42,28 @@ class LoreApi(private val baseUrl: () -> String, private val abs: AbsApi) {
     /** What it would cost to have the rest of a book read, as JSON. Only for an admin, like the two calls below. */
     fun estimate(key: String): String = text(patient, request("/v1/jobs/estimate?key=$key"))
 
-    /** Has the rest of a book read, which costs money. [budget] is in US dollars, or in tokens if no price is known. */
-    fun makeSummaries(key: String, budget: Double, priced: Boolean) {
-        val body = JSONObject().put("key", key).put(if (priced) "budget" else "budgetTokens", budget).toString()
+    /** Has the rest of a book read, which costs money. It stops at [limit], in US dollars, or in tokens if no price is known. */
+    fun makeSummaries(key: String, limit: Double, priced: Boolean) {
+        val body = JSONObject().put("key", key).put(if (priced) "budget" else "budgetTokens", limit).toString()
         text(patient, request("/v1/jobs").newBuilder().post(body.toRequestBody(AbsApi.JSON)).build())
     }
 
     fun stopSummaries(job: String) {
         text(abs.http, request("/v1/jobs/$job").newBuilder().delete().build())
     }
+
+    /** Which AI the server uses, as JSON. Only for an admin, like the calls below. */
+    fun ai(): String = text(abs.http, request("/v1/ai"))
+
+    /** Only what is named changes. */
+    fun chooseAi(provider: String, model: String? = null, askModel: String? = null): String =
+        text(abs.http, put("/v1/ai", JSONObject().put("provider", provider).putOpt("model", model).putOpt("askModel", askModel)))
+
+    /** Hands an API key to the server. The app does not keep it. */
+    fun saveAiKey(provider: String, key: String): String = text(patient, put("/v1/ai/key", JSONObject().put("provider", provider).put("key", key)))
+
+    /** The models of a provider as JSON, with prices for the book [key], or for a usual novel if it is empty. */
+    fun aiModels(provider: String, key: String): String = text(patient, request("/v1/ai/models?provider=$provider&key=$key"))
 
     /** The latest backup of the reading data as JSON, null if the server has none. */
     fun backup(): String? = try {
@@ -69,6 +82,8 @@ class LoreApi(private val baseUrl: () -> String, private val abs: AbsApi) {
         if (!abs.loggedIn) throw AuthException("Not signed in")
         return Request.Builder().url(base + path).build()
     }
+
+    private fun put(path: String, body: JSONObject): Request = request(path).newBuilder().put(body.toString().toRequestBody(AbsApi.JSON)).build()
 
     private fun text(client: OkHttpClient, request: Request): String = client.newCall(request).execute().use { response ->
         val body = response.body.string()
