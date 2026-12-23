@@ -1,0 +1,11 @@
+{
+	admin off
+}
+
+{$LORECUE_DOMAIN} {
+	{$LORECUE_TLS}
+	# The setup page takes the password of an admin. It stays inside your network, on the port of the server itself
+	@setup path /setup /setup/*
+	respond @setup 404
+	reverse_proxy server:8674
+}

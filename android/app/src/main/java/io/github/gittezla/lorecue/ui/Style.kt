@@ -189,7 +189,7 @@ internal fun LinearLayout.line(top: Int = 0, bottom: Int = 0, start: Int = 0) {
 internal fun View.pad(horizontal: Int, vertical: Int) = setPadding(context.dp(horizontal), context.dp(vertical), context.dp(horizontal), context.dp(vertical))
 
 /** A line in a list: title, optional second line and value, and something to do on tap. */
-internal fun Context.item(title: CharSequence, second: CharSequence = "", icon: Int = 0, value: CharSequence = "", color: Int = R.color.ink, secondLines: Int = 0, onClick: (() -> Unit)? = null): LinearLayout = row {
+internal fun Context.item(title: CharSequence, second: CharSequence = "", icon: Int = 0, value: CharSequence = "", color: Int = R.color.ink, secondLines: Int = 0, initials: String = "", onClick: (() -> Unit)? = null): LinearLayout = row {
     minimumHeight = dp(56)
     setPadding(0, dp(10), 0, dp(10))
     if (icon != 0) add(ImageView(context).apply {
@@ -197,6 +197,16 @@ internal fun Context.item(title: CharSequence, second: CharSequence = "", icon: 
         setColorFilter(getColor(R.color.ink_muted))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }, dp(24), dp(24), end = 16)
+    if (initials.isNotEmpty()) add(text(initials, Type.LABEL_MEDIUM, R.color.accent, lines = 1).apply {
+        gravity = Gravity.CENTER
+        // The circle does not grow with the font size of the phone
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(getColor(R.color.accent_soft))
+        }
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }, dp(40), dp(40), end = 14)
     add(column {
         add(text(title, Type.BODY, color))
         if (second.isNotEmpty()) add(text(second, Type.SMALL, R.color.ink_muted, secondLines), top = 2)
@@ -206,6 +216,25 @@ internal fun Context.item(title: CharSequence, second: CharSequence = "", icon: 
         background = ripple()
         isFocusable = true
         setOnClickListener { onClick() }
+    }
+}
+
+/** The first letters of the first and the last word of a name. Titles with a full stop, such as "Dr.", do not count. */
+internal fun initials(name: String): String {
+    val words = name.split(' ', '-').filter { w -> w.any { it.isLetterOrDigit() } }
+    val named = words.filter { !it.endsWith('.') && it[0].isUpperCase() }.ifEmpty { words }
+    return listOfNotNull(named.firstOrNull(), named.lastOrNull().takeIf { named.size > 1 })
+        .map { w -> w.first { it.isLetterOrDigit() }.uppercaseChar() }.joinToString("")
+}
+
+/** Rows that belong together on one area, with lines between them. */
+internal fun Context.rows(vararg rows: View): LinearLayout = column {
+    background = panel()
+    clipToOutline = true
+    rows.forEachIndexed { i, r ->
+        if (i > 0) line(start = 16)
+        r.setPadding(dp(16), r.paddingTop, dp(16), r.paddingBottom)
+        add(r)
     }
 }
 

@@ -132,9 +132,8 @@ internal class AskScreen(host: Shell, private val key: String, private val title
             }
             if (now.hidden) add(ctx.text(s(R.string.ask_hidden), Type.SMALL, R.color.ink_muted), top = 12)
             if (turns.isEmpty() && !now.waiting) {
-                for (example in listOf(R.string.ask_example_1, R.string.ask_example_2, R.string.ask_example_3)) {
-                    add(ctx.button(s(example), Kind.OUTLINED) { ask(s(example)) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, top = if (example == R.string.ask_example_1) 20 else 8)
-                }
+                val examples = listOf(R.string.ask_example_1, R.string.ask_example_2, R.string.ask_example_3)
+                add(ctx.rows(*examples.map { example -> ctx.item(s(example), icon = R.drawable.ic_question) { ask(s(example)) } }.toTypedArray()), top = 20)
             }
             for (t in turns) {
                 question(t.question)

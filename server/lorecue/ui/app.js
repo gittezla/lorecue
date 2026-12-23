@@ -4,6 +4,7 @@
 const $ = id => document.getElementById(id);
 const number = new Intl.NumberFormat("en");
 const PAGE = 100;
+const TABS = ["overview", "books", "ai", "connection"];
 let state = null, tab = "", opened = "", shown = PAGE, timer = 0, estimate = null;
 
 function el(tag, props = {}, ...children) {
@@ -60,6 +61,7 @@ function changed(name, ...values) {
 
 const hours = s => s < 5400 ? Math.max(1, Math.round(s / 60)) + " minutes" : Math.round(s / 3600) + " hours";
 const money = v => "$" + v.toFixed(v < 10 ? 2 : 0);
+const encrypted = () => location.protocol.startsWith("https") || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const plural = (n, one, many) => number.format(n) + " " + (n === 1 ? one : many);
 
 // -- sign-in
@@ -69,6 +71,7 @@ function showLogin() {
   $("book").close();
   $("app").hidden = true;
   $("login").hidden = false;
+  $("login-plain").hidden = encrypted();
 }
 
 $("login-switch").onclick = () => {
@@ -104,6 +107,7 @@ function open(name) {
     if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     $("tab-" + b.dataset.tab).hidden = b.dataset.tab !== name;
   }
+  history.replaceState(null, "", "#" + name);
   notice("");
 }
 for (const b of document.querySelectorAll("nav button")) b.onclick = () => open(b.dataset.tab);
@@ -119,20 +123,86 @@ async function begin() {
   await refresh();
   $("login").hidden = true;
   $("app").hidden = false;
-  open(state.keys.audiobookshelf_api_key ? "books" : "connection");
+  open(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
   fillForms();
+}
+
+// -- overview
+
+// kind is good, busy, bad or off. The colour of the dot only repeats what the text says
+function dot(kind) {
+  return el("span", { className: "dot " + kind });
+}
+
+function go(text, name, primary) {
+  return el("button", { type: "button", textContent: text, className: primary ? "primary" : "link", onclick: () => open(name) });
+}
+
+function drawOverview() {
+  const { scan, books, alone, transcriber: t, settings: s } = state, keyed = !!state.keys.audiobookshelf_api_key;
+  const both = books.filter(b => b.audio).length, timed = books.filter(b => b.timed).length, known = books.filter(b => b.known > 0).length;
+  const audiobooks = both + alone.length, problems = books.filter(b => b.problem).length;
+  if (!changed("overview", scan, keyed, both, timed, known, audiobooks, problems, t.alive, t.state, t.message, t.job && t.job.title, s.provider, s.askEnabled, state.keys)) return;
+
+  const waiting = scan.running || !scan.at && !scan.error;
+  const steps = [
+    ["Connect Audiobookshelf", "Lorecue looks for your books with an API key.", keyed && !scan.error, () => go("Enter the key", "connection", true)],
+    ["Put an EPUB next to an audiobook", "Both have to be in the same folder. Then open the book in Audiobookshelf, choose Edit and Re-Scan. Lorecue looks for new books every few minutes, or at once if you scan here.", both > 0,
+      () => button("Scan now", () => call("POST", "scan", {}), "The scan has started.", true)],
+    ["Transcribe a book", "This finds out when each sentence is spoken. It runs on this server and can take a few hours for a long book.", timed > 0, () => go("Choose a book", "books", true)],
+  ];
+  const next = steps.findIndex(x => !x[2]);
+  $("start").hidden = next < 0;
+  $("steps").replaceChildren(...steps.map(([title, text, done, action], i) => el("li", { className: done ? "done" : i === next ? "next" : "" },
+    el("div", {}, el("strong", { textContent: title }), done ? el("span", { className: "hidden", textContent: ", done" }) : "",
+      i === next ? el("p", { className: "muted", textContent: text }) : "", i === next ? el("p", {}, action()) : ""))));
+
+  $("figures").replaceChildren(...[["Audiobooks", audiobooks], ["With an EPUB", both], ["Ready to read along", timed], ["With knowledge", known]]
+    .map(([name, value]) => el("div", { className: "card" }, el("dt", { textContent: name }), el("dd", { textContent: number.format(value) }))));
+
+  $("own-address").textContent = location.origin;
+  const name = state.providers[s.provider], hasKey = s.provider === "custom" || !!state.keys[s.provider + "_api_key"];
+  const rows = [
+    !keyed ? ["bad", "Audiobookshelf", "The API key is missing.", go("Enter the key", "connection")]
+      : scan.error ? ["bad", "Audiobookshelf", scan.error, go("Connection", "connection")]
+      : waiting && !scan.items ? ["busy", "Audiobookshelf", "The first scan is running."]
+      : ["good", "Audiobookshelf", "Connected, " + plural(scan.items, "book", "books") + " found."],
+    ...(scan.lost ? [["bad", "Book folder", plural(scan.lost, "book is", "books are") + " in Audiobookshelf, but the files are not in the folder that Lorecue can see. LIBRARY_DIR has to be the folder that Audiobookshelf uses."]] : []),
+    t.alive ? [t.state === "failed" ? "bad" : t.state === "idle" ? "good" : "busy", "Transcriber", transcriberLine()]
+      : ["bad", "Transcriber", "It is not running. Reading along with new books needs it."],
+    ...(problems ? [["bad", "Books", plural(problems, "book has", "books have") + " a problem.", el("button", { type: "button", className: "link", textContent: "Show", onclick: () => { $("show").value = "problem"; drawBooks(); open("books"); } })]] : []),
+    name && hasKey && s.askEnabled ? ["good", "Questions in the app", "Answered with " + name + "."] : ["off", "Questions in the app", "Off. They are optional and need an API key.", go("Set up", "ai")],
+    encrypted() ? ["good", "This connection", location.protocol.startsWith("https") ? "Encrypted." : "It does not leave this computer."] : ["off", "This connection", "Not encrypted. That is fine in a home network you trust. The guide shows how to turn on HTTPS."],
+  ];
+  $("checks").replaceChildren(...rows.map(([kind, title, text, action]) => el("li", {}, dot(kind), el("div", {}, el("strong", { textContent: title }), el("p", { className: "muted", textContent: text })), action)));
 }
 
 // -- books
 
+function cover(b) {
+  const empty = () => el("span", { className: "cover", ariaHidden: "true", textContent: b.title.slice(0, 1).toUpperCase() });
+  const image = el("img", { className: "cover", alt: "", loading: "lazy", src: "/setup/api/cover/" + encodeURIComponent(b.key || b.id) });
+  image.onerror = () => image.replaceWith(empty());
+  return image;
+}
+
+function transcriberLine() {
+  const t = state.transcriber, job = t.job;
+  if (!t.alive) return "The transcriber is not running.";
+  const line = { working: "Transcribing " + (job ? job.title : ""), paused: "Transcription is paused.", idle: "Nothing is waiting for transcription.",
+    starting: "The transcriber is starting.", resting: t.message + ", transcription rests for a moment.",
+    downloading: t.message + ". This happens once.", failed: t.message }[t.state] || t.message;
+  return t.state === "working" && job && job.secondsLeft ? line + ", about " + hours(job.secondsLeft) + " left" : line;
+}
+
 function readAlong(b) {
-  if (!b.ready) return [b.problem ? "Not possible" : "Being prepared"];
-  if (!b.audio) return ["Text only"];
-  if (b.transcript === "ready") return [b.timed ? "Ready" : b.problem ? "Not possible" : "Being prepared"];
-  if (b.transcript === "running") return ["Transcribing, " + b.progress + " %", el("progress", { max: 100, value: b.progress })];
-  if (b.transcript === "waiting") return ["Waiting" + (b.progress ? ", " + b.progress + " %" : "")];
-  if (b.transcript === "failed") return ["Failed"];
-  return ["Not transcribed"];
+  if (!b.ready) return b.problem ? [dot("bad"), "Not possible"] : [dot("busy"), "Being prepared"];
+  if (!b.audio) return [dot("off"), "Text only"];
+  if (b.transcript === "ready") return b.timed ? [dot("good"), "Ready"] : b.problem ? [dot("bad"), "Not possible"] : [dot("busy"), "Being prepared"];
+  if (b.transcript === "running") return [dot("busy"), "Transcribing, " + Math.floor(b.progress) + " %", el("progress", { max: 100, value: b.progress })];
+  if (b.transcript === "waiting") return [dot("busy"), "Waiting" + (b.progress ? ", " + b.progress + " %" : "")];
+  if (b.transcript === "failed") return [dot("bad"), "Failed"];
+  return [dot("off"), "Not transcribed"];
 }
 
 function knowledge(b) {
@@ -152,14 +222,7 @@ function wanted(b) {
 
 function drawBooks() {
   const t = state.transcriber, s = state.settings, job = t.job;
-  let line = "The transcriber is not running.";
-  if (t.alive) {
-    line = { working: "Transcribing " + (job ? job.title : ""), paused: "Transcription is paused.", idle: "Nothing is waiting for transcription.",
-      starting: "The transcriber is starting.", resting: t.message + ", transcription rests for a moment.",
-      downloading: t.message + ". This happens once.", failed: t.message }[t.state] || t.message;
-    if (t.state === "working" && job && job.secondsLeft) line += ", about " + hours(job.secondsLeft) + " left";
-  }
-  $("transcriber-line").textContent = line;
+  $("transcriber-line").textContent = transcriberLine();
   $("transcriber-progress").hidden = !(t.alive && job);
   if (job) $("transcriber-progress").value = 100 * job.done / job.duration;
   $("pause").textContent = s.transcriptionPaused ? "Go on" : "Pause";
@@ -168,12 +231,13 @@ function drawBooks() {
   const found = state.books.filter(wanted);
   $("count").textContent = plural(found.length, "book", "books");
   if (changed("list", found.slice(0, shown))) $("book-list").replaceChildren(...found.slice(0, shown).map(b => el("tr", {},
-    el("td", {}, b.title, el("small", { textContent: b.author }), b.problem ? el("small", { className: "error", textContent: b.problem }) : ""),
+    el("td", {}, el("div", { className: "with-cover" }, cover(b), el("div", {}, b.title, el("small", { textContent: b.author }), b.problem ? el("small", { className: "error", textContent: b.problem }) : ""))),
     el("td", {}, ...readAlong(b)), el("td", {}, knowledge(b)),
     el("td", {}, el("button", { type: "button", className: "link", textContent: "Details", ariaLabel: "Details of " + b.title, onclick: () => openBook(b.key) })))));
   $("more").hidden = found.length <= shown;
   $("no-books").hidden = found.length > 0;
-  $("no-books").textContent = state.books.length ? "No book fits." : state.scan.error || (state.scan.at ? "No books with an EPUB were found." : "The first scan is running.");
+  $("book-list").parentNode.hidden = !found.length;
+  $("no-books").textContent = state.books.length ? "No book fits." : state.scan.error || (state.scan.at ? "No book with an EPUB was found yet. The list below says how to add one." : "The first scan is running.");
 
   const box = $("alone-box");
   box.hidden = !state.alone.length;
@@ -190,7 +254,7 @@ function aloneRow(a) {
   if (first.length) select.append(el("optgroup", { label: "Suggestions" }, ...first.map(e => el("option", { value: e.id, textContent: name(e) }))));
   select.append(el("optgroup", { label: "All e-books without audio" }, ...rest.map(e => el("option", { value: e.id, textContent: name(e) }))));
   select.onchange = () => select.value && act(select, () => call("POST", "pair", { key: a.id, ebook: select.value }), "The e-book is connected. The text will be ready in a moment.");
-  return el("tr", {}, el("td", {}, a.title, el("small", { textContent: a.author }), a.note ? el("small", { textContent: a.note }) : ""), el("td", {}, select));
+  return el("tr", {}, el("td", {}, el("div", { className: "with-cover" }, cover(a), el("div", {}, a.title, el("small", { textContent: a.author }), a.note ? el("small", { textContent: a.note }) : ""))), el("td", {}, state.ebooks.length ? select : el("span", { className: "muted", textContent: "No e-book to choose" })));
 }
 
 $("search").oninput = $("show").onchange = () => { shown = PAGE; drawBooks(); };
@@ -396,6 +460,7 @@ $("save-abs-key").onclick = e => act(e.target, async () => {
 $("scan").onclick = e => act(e.target, () => call("POST", "scan", {}), "The scan has started.");
 
 function draw() {
+  drawOverview();
   drawBooks();
   drawConnection();
   if (tab) drawAi();

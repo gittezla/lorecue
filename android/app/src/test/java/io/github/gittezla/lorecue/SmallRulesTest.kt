@@ -1,5 +1,6 @@
 package io.github.gittezla.lorecue
 
+import io.github.gittezla.lorecue.ui.initials
 import android.net.NetworkCapabilities
 import io.github.gittezla.lorecue.core.Book
 import io.github.gittezla.lorecue.core.LocalProgress
@@ -32,6 +33,12 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 /** Small rules for downloads, networks and the log. */
 @RunWith(RobolectricTestRunner::class)
 class SmallRulesTest {
+    @Test
+    fun initialsLeaveTitlesOut() {
+        val names = mapOf("Mr. Utterson" to "U", "Dr. Hastie Lanyon" to "HL", "Poole" to "P", "the lawyer" to "TL", "Jean-Luc Moreau" to "JM", "Ludwig von Berg" to "LB", "Dr." to "D", "?" to "", "" to "")
+        for ((name, short) in names) assertEquals(name, short, initials(name))
+    }
+
     @Test
     fun downloadsRetryServerErrorsOnly() {
         assertTrue(listOf(429, 500, 502, 503, 504).all(::retryLater))

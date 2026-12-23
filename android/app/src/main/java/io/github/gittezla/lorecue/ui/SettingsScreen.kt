@@ -4,6 +4,7 @@ import android.text.format.Formatter
 import android.view.View
 import android.widget.LinearLayout
 import androidx.core.view.ViewCompat
+import androidx.core.view.isEmpty
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.gittezla.lorecue.MainActivity
 import io.github.gittezla.lorecue.R
@@ -38,48 +39,52 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
         render()
     }
 
-    private fun LinearLayout.section(title: Int, first: Boolean = false) {
-        if (!first) line(top = 8)
-        add(ctx.text(s(title), Type.LABEL_MEDIUM, R.color.accent).apply { ViewCompat.setAccessibilityHeading(this, true) }, top = if (first) 8 else 20, bottom = 2)
+    private fun LinearLayout.section(title: Int, vararg rows: View) {
+        add(ctx.text(s(title), Type.LABEL_MEDIUM, R.color.ink_muted).apply { ViewCompat.setAccessibilityHeading(this, true) }, top = if (isEmpty()) 4 else 24, bottom = 8)
+        add(ctx.rows(*rows))
     }
 
     private fun address(url: String) = Address.short(url) + if (Address.encrypted(url)) "" else SEPARATOR + s(R.string.not_encrypted_short)
+
+    private fun lock(url: String) = if (Address.encrypted(url)) R.drawable.ic_lock else R.drawable.ic_lock_open
 
     private fun render() {
         val prefs = lorecue.prefs
         page.content.removeAllViews()
         page.content.apply {
-            section(R.string.audiobookshelf, first = true)
-            add(ctx.item(lorecue.api.username.ifBlank { s(R.string.signed_out) }, address(prefs.serverUrl)))
-            add(ctx.item(s(R.string.sync_now), ctx.syncText(lorecue)) { lorecue.sync.request(SyncReason.MANUAL) })
-            add(ctx.item(s(R.string.sign_out), color = R.color.danger) { signOut() })
-
-            section(R.string.lore_server)
+            section(
+                R.string.audiobookshelf,
+                ctx.item(lorecue.api.username.ifBlank { s(R.string.signed_out) }, address(prefs.serverUrl), lock(prefs.serverUrl)),
+                ctx.item(s(R.string.sync_now), ctx.syncText(lorecue)) { lorecue.sync.request(SyncReason.MANUAL) },
+                ctx.item(s(R.string.sign_out), color = R.color.danger) { signOut() },
+            )
             if (lorecue.hasLore) {
-                add(ctx.item(address(prefs.loreUrl), s(if (prefs.canAsk) R.string.lore_server_can_ask else R.string.lore_server_cannot_ask)) { host.open(LoreServerScreen(host)) })
                 val at = lorecue.backup.savedAt
-                add(ctx.item(s(R.string.backup_now), if (at > 0) s(R.string.backup_last, ctx.dayTime(at)) else s(R.string.backup_none)) { backUp() })
-                add(ctx.item(s(R.string.lore_server_remove)) { removeLoreServer() })
-            } else {
-                add(ctx.text(s(R.string.lore_server_intro), Type.LABEL, R.color.ink_muted), top = 4, bottom = 4)
-                add(ctx.item(s(R.string.lore_server_set_up), color = R.color.accent) { host.open(LoreServerScreen(host)) })
-            }
+                section(
+                    R.string.lore_server,
+                    ctx.item(address(prefs.loreUrl), s(if (prefs.canAsk) R.string.lore_server_can_ask else R.string.lore_server_cannot_ask), lock(prefs.loreUrl)) { host.open(LoreServerScreen(host)) },
+                    ctx.item(s(R.string.backup_now), if (at > 0) s(R.string.backup_last, ctx.dayTime(at)) else s(R.string.backup_none)) { backUp() },
+                    ctx.item(s(R.string.lore_server_remove)) { removeLoreServer() },
+                )
+            } else section(R.string.lore_server, ctx.item(s(R.string.lore_server_set_up), s(R.string.lore_server_intro), color = R.color.accent) { host.open(LoreServerScreen(host)) })
 
-            section(R.string.appearance)
-            add(ctx.item(s(R.string.theme), value = s(themeName(prefs.theme))) { chooseTheme() })
-
-            section(R.string.playback)
-            add(ctx.item(s(R.string.skip_back_by), value = n(R.plurals.seconds, prefs.jumpBack)) { chooseSkip(R.string.skip_back_by, prefs.jumpBack) { prefs.jumpBack = it } })
-            add(ctx.item(s(R.string.skip_forward_by), value = n(R.plurals.seconds, prefs.jumpForward)) { chooseSkip(R.string.skip_forward_by, prefs.jumpForward) { prefs.jumpForward = it } })
-
-            section(R.string.storage)
-            add(ctx.item(s(R.string.storage_used), s(R.string.storage_hint), value = used))
-            add(ctx.item(s(R.string.storage_clear)) { clearStorage() })
-
-            section(R.string.about)
-            add(ctx.item(s(R.string.app_name), s(R.string.about_text), value = lorecue.version))
-            add(ctx.item(s(R.string.licences)) { host.open(LicencesScreen(host)) })
-            add(ctx.item(s(R.string.log), s(R.string.log_hint)) { host.open(LogScreen(host)) })
+            section(R.string.appearance, ctx.item(s(R.string.theme), value = s(themeName(prefs.theme))) { chooseTheme() })
+            section(
+                R.string.playback,
+                ctx.item(s(R.string.skip_back_by), value = n(R.plurals.seconds, prefs.jumpBack)) { chooseSkip(R.string.skip_back_by, prefs.jumpBack) { prefs.jumpBack = it } },
+                ctx.item(s(R.string.skip_forward_by), value = n(R.plurals.seconds, prefs.jumpForward)) { chooseSkip(R.string.skip_forward_by, prefs.jumpForward) { prefs.jumpForward = it } },
+            )
+            section(
+                R.string.storage,
+                ctx.item(s(R.string.storage_used), s(R.string.storage_hint), value = used),
+                ctx.item(s(R.string.storage_clear)) { clearStorage() },
+            )
+            section(
+                R.string.about,
+                ctx.item(s(R.string.app_name), s(R.string.about_text), value = lorecue.version),
+                ctx.item(s(R.string.licences)) { host.open(LicencesScreen(host)) },
+                ctx.item(s(R.string.log), s(R.string.log_hint)) { host.open(LogScreen(host)) },
+            )
         }
     }
 

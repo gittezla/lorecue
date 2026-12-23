@@ -23,7 +23,8 @@ from .reader import JobError, Reader
 from .store import Settings, dump, say
 
 UI = Path(__file__).with_name("ui")
-PAGES = {"/setup": ("index.html", "text/html"), "/setup/style.css": ("style.css", "text/css"), "/setup/app.js": ("app.js", "text/javascript")}
+PAGES = {"/setup": ("index.html", "text/html"), "/setup/style.css": ("style.css", "text/css"), "/setup/app.js": ("app.js", "text/javascript"),
+         "/setup/logo.svg": ("logo.svg", "image/svg+xml")}
 STATUS = {"unauthorized": 401, "forbidden": 403, "not_found": 404, "stale": 409, "no_ai_key": 503, "budget_reached": 429,
           "provider_error": 502, "busy": 503, "bad_request": 400}
 SMALL, LARGE = 1_000_000, 8_000_000                # bytes of a request, the large one for backups
@@ -114,7 +115,8 @@ class App:
         status = library.transcriber()
         return {
             "version": VERSION, "audiobookshelf": self.abs.url,
-            "scan": {**library.scan, "building": library.building, "items": len(items)},
+            "scan": {**library.scan, "building": library.building, "items": len(items),
+                     "lost": sum(1 for x in items.values() if "not in the mounted folder" in x["note"])},
             "keys": {name: settings.key_source(name) for name in ("audiobookshelf_api_key", *KEY_OF.values())},
             "transcriber": {k: status.get(k) for k in ("alive", "state", "message", "model", "job")},
             "books": self.book_rows(), "alone": sorted(alone, key=lambda x: x["title"].casefold()),
@@ -326,8 +328,8 @@ class Handler(BaseHTTPRequestHandler):
     def ping(self):
         self.reply({"service": "lorecue", "version": VERSION, "api": API})
 
-    def no_icon(self):
-        self.send(200, "image/svg+xml", b'<svg xmlns="http://www.w3.org/2000/svg"/>')
+    def icon(self):
+        self.page("/setup/logo.svg")
 
     def reader(self):
         """Somebody who signs in with Audiobookshelf, or the import token. The command line does not need any texts."""
@@ -576,6 +578,18 @@ class Handler(BaseHTTPRequestHandler):
             except ProviderError as error:
                 raise Fail("provider_error", str(error)) from None
 
+    def cover(self, key):
+        """An image element cannot send the header of the other calls, so the cookie and the origin have to do."""
+        if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site") or not self.app.auth.session(self.cookie(), ADMIN_FOR):
+            raise Fail("forbidden", "This call is only possible from the setup page.")
+        try:
+            if key not in self.app.library.items:
+                raise AbsError("There is no such book.")
+            found = self.app.abs.cover(self.app.settings.key("audiobookshelf_api_key"), key)
+        except AbsError as error:
+            raise Fail("not_found", str(error)) from None
+        self.send(200, *found, [("Cache-Control", "private, max-age=86400")])
+
     def setup_post(self, what):
         self.admin(0)
         app, body = self.app, self.json_body()
@@ -612,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
 KEY = r"([0-9A-Za-z_-]{1,64})"
 ROUTES = [
     ("GET", r"/ping", "ping"),
-    ("GET", r"/favicon.ico", "no_icon"),
+    ("GET", r"/favicon.ico", "icon"),
     ("GET", r"/v1/books", "books"),
     ("GET", rf"/v1/books/{KEY}/text", "text"),
     ("GET", rf"/v1/books/{KEY}/images/(\d{{1,6}})", "image"),
@@ -631,7 +645,8 @@ ROUTES = [
     ("GET", r"/v1/status", "status"),
     ("PUT", rf"/v1/books/{KEY}/transcript", "put_transcript"),
     ("GET", r"/", "home"),
-    ("GET", r"(/setup|/setup/style\.css|/setup/app\.js)", "page"),
+    ("GET", r"(/setup|/setup/style\.css|/setup/app\.js|/setup/logo\.svg)", "page"),
+    ("GET", rf"/setup/api/cover/{KEY}", "cover"),
     ("POST", r"/setup/api/login", "sign_in"),
     ("POST", r"/setup/api/logout", "sign_out"),
     ("GET", r"/setup/api/(state|token|estimate|models)", "setup_get"),

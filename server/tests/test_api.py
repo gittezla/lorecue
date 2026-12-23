@@ -347,3 +347,26 @@ def test_books_on_the_setup_page(ready, http):
     ready.knowledge.put("story", 0, entry(0), "agent")
     assert http.setup("GET", "state")[1]["books"][0]["known"] == 1
     assert http.setup("POST", "forget", {"key": "story"})[0] == 200 and http.setup("POST", "forget", {"key": "story"})[0] == 404
+
+
+def test_covers_need_the_session_and_are_pictures(ready, http, abs_server):
+    assert http("GET", "/setup/api/cover/story")[0] == 403
+    sign_in(http)
+    assert http("GET", "/setup/api/cover/story")[0] == 404                       # the book has no cover
+    abs_server.covers["story"] = b"\xff\xd8\xff picture"
+    r = http("GET", "/setup/api/cover/story", raw=True)
+    assert r.status == 200 and r.headers["Content-Type"] == "image/jpeg" and r.body == b"\xff\xd8\xff picture"
+    assert http("GET", "/setup/api/cover/story", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
+    abs_server.covers["story"] = b"<svg onload='x'/>"
+    assert http("GET", "/setup/api/cover/story")[0] == 404
+    assert http("GET", "/setup/api/cover/unknown")[0] == 404
+
+
+def test_logo_and_lost_books(ready, http):
+    for path in ("/setup/logo.svg", "/favicon.ico"):
+        r = http("GET", path, raw=True)
+        assert r.status == 200 and r.headers["Content-Type"].startswith("image/svg+xml") and r.body.startswith(b"<svg")
+    sign_in(http)
+    assert http.setup("GET", "state")[1]["scan"]["lost"] == 0
+    ready.library.items["story"]["note"] = "The audio files are not in the mounted folder."
+    assert http.setup("GET", "state")[1]["scan"]["lost"] == 1

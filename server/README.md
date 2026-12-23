@@ -99,7 +99,7 @@ You can also put a key into a file in the folder `keys`. A file always wins over
 
 ## Audiobooks and e-books
 
-If the EPUB is in the same Audiobookshelf item as the audiobook, there is nothing to do. If they are separate items, Lorecue connects them when title and author are the same and no other item fits as well. Everything less certain is left to you. The list is at the bottom of the books page, and a wrong pair can be separated in the details of the book. Users need access to both items to see a pair.
+If the EPUB is in the same Audiobookshelf item as the audiobook, there is nothing to do. When you add an EPUB to the folder of an existing audiobook, Audiobookshelf may not notice it by itself. Open the book there, choose Edit and then Re-Scan. If they are separate items, Lorecue connects them when title and author are the same and no other item fits as well. Everything less certain is left to you. The list is at the bottom of the books page, and a wrong pair can be separated in the details of the book. Users need access to both items to see a pair.
 
 The EPUB has to be the same edition and language as the audiobook. An abridged audiobook works, the parts that are not read aloud simply have no time.
 
@@ -133,7 +133,27 @@ With a provider, reading a book sends its text chapter by chapter to that provid
 
 The service speaks plain HTTP and listens on all addresses of the machine, which is meant for a home network you trust. Over HTTP anybody in that network could read along, including the sign-in. The app sends its Audiobookshelf token to the Lorecue server as well, so only enter the address of a server that you or somebody you trust runs.
 
-Never open the port to the internet. For access from outside use a VPN or a reverse proxy with HTTPS. If the proxy runs on the same machine, set `BIND_IP` to `127.0.0.1`, so that nothing gets around it. The proxy should send `X-Forwarded-Proto`. Since passwords are entered on the setup page, it is a good idea to leave `/setup` out of what the proxy passes on.
+Never open port 8674 to the internet. Use HTTPS, in one of these three ways. Audiobookshelf needs the same treatment, because the app sends the sign-in there as well.
+
+**Tailscale.** This is the easiest way, and no port is opened. Turn on HTTPS certificates in the Tailscale admin console under DNS. Then run this on the machine with the server.
+
+```bash
+tailscale serve --bg --https=8443 http://127.0.0.1:8674
+tailscale serve status
+```
+
+The second command shows the address for the app. It works on every device in your tailnet while Tailscale is connected. The name of the machine ends up in a public list of certificates, so choose one that says nothing about you.
+
+**A reverse proxy you already have.** Pass a name of your choice on to port 8674 and send `X-Forwarded-Proto`. If the proxy runs on the same machine, set `BIND_IP` to `127.0.0.1`, so that nothing gets around it. Since passwords are entered on the setup page, leave `/setup` out of what the proxy passes on.
+
+**A domain, but no proxy yet.** The file `docker-compose.https.yaml` adds Caddy, which gets a certificate and renews it by itself. The domain has to point to your machine, and ports 80 and 443 have to be reachable from the internet. Add these lines to `.env` and run `docker compose up -d` again.
+
+```bash
+COMPOSE_FILE=docker-compose.yaml:docker-compose.https.yaml
+LORECUE_DOMAIN=lorecue.example.com
+```
+
+The app then uses `https://lorecue.example.com`. The setup page is left out there and stays on port 8674 in your own network. If 80 and 443 are taken on this machine, set `HTTP_PORT` and `HTTPS_PORT` and forward the public ports to them in your router.
 
 Users sign in to the app with their Audiobookshelf account. Lorecue asks Audiobookshelf whether a sign-in is valid, remembers a yes for ten minutes, and shows each user only the books Audiobookshelf shows them. Whether somebody is still an admin is asked again before every change on the setup page and before everything that costs money.
 

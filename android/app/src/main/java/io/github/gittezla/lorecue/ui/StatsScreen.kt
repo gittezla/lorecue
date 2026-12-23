@@ -35,7 +35,7 @@ internal class StatsScreen(host: Shell) : Screen(host) {
         val page = Page(ctx)
         page.content.apply {
             add(pair(R.string.stats_today, today, R.string.stats_week, week), top = 8)
-            add(pair(R.string.stats_month, month, R.string.stats_total, total), top = 16)
+            add(pair(R.string.stats_month, month, R.string.stats_total, total), top = 10)
             add(ctx.heading(s(R.string.stats_days)), top = 28)
             add(chart, MATCH, ctx.dp(150), top = 12)
             add(ctx.heading(s(R.string.stats_months)), top = 28, bottom = 4)
@@ -48,10 +48,14 @@ internal class StatsScreen(host: Shell) : Screen(host) {
     private fun value() = ctx.text(type = Type.SCREEN_TITLE, lines = 1)
 
     private fun pair(a: Int, first: TextView, b: Int, second: TextView): LinearLayout = ctx.row {
+        // Beside each other the numbers would be cut off on a small phone with large type
+        if (ctx.tight) orientation = LinearLayout.VERTICAL
         for ((label, value) in listOf(a to first, b to second)) add(ctx.column {
+            background = ctx.panel()
+            pad(14, 12)
             add(ctx.text(s(label), Type.SMALL, R.color.ink_muted))
             add(value, top = 2)
-        }, 0, WRAP, weight = 1f)
+        }, if (ctx.tight) MATCH else 0, WRAP, weight = if (ctx.tight) 0f else 1f, start = if (value === second && !ctx.tight) 10 else 0, top = if (value === second && ctx.tight) 10 else 0)
     }
 
     override fun onShow() {

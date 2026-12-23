@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>Lorecue</title>
+<link rel="icon" href="/setup/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/setup/style.css">
 <script src="/setup/app.js" defer></script>
 </head>
@@ -13,8 +14,10 @@
 <noscript><p class="wrap">This page needs JavaScript.</p></noscript>
 
 <main id="login" class="login" hidden>
-  <h1>Lorecue</h1>
-  <p class="muted">Sign in with an admin account of your Audiobookshelf server.</p>
+  <p class="brand"><img src="/setup/logo.svg" alt="" width="40" height="40"> Lorecue</p>
+  <h1>Sign in</h1>
+  <p class="muted">Use an admin account of your Audiobookshelf server.</p>
+  <p id="login-plain" class="notice" hidden>This connection is not encrypted. Only sign in from a network you trust.</p>
   <form id="login-form">
     <div id="with-password">
       <label for="login-name">Name</label>
@@ -35,8 +38,9 @@
 <div id="app" hidden>
   <header>
     <div class="wrap bar">
-      <strong>Lorecue</strong>
+      <span class="brand"><img src="/setup/logo.svg" alt="" width="28" height="28"> <span>Lorecue</span></span>
       <nav aria-label="Sections">
+        <button data-tab="overview" type="button">Overview</button>
         <button data-tab="books" type="button">Books</button>
         <button data-tab="ai" type="button">AI</button>
         <button data-tab="connection" type="button">Connection</button>
@@ -47,14 +51,34 @@
   <main class="wrap">
     <p id="notice" class="notice" role="status" hidden></p>
 
+    <section id="tab-overview" hidden>
+      <h1>Overview</h1>
+      <div id="start" class="card" hidden>
+        <h2>Getting started</h2>
+        <ol id="steps" class="steps"></ol>
+      </div>
+      <dl id="figures" class="figures"></dl>
+      <div class="card">
+        <h2>Status</h2>
+        <ul id="checks" class="checks"></ul>
+      </div>
+      <div class="card">
+        <h2>Connect the app</h2>
+        <p class="muted">Enter this address in the app as your Lorecue server. Everybody signs in with their own Audiobookshelf account.</p>
+        <p><code id="own-address"></code></p>
+      </div>
+    </section>
+
     <section id="tab-books" hidden>
       <h1>Books</h1>
-      <div class="line">
-        <p id="transcriber-line"></p>
-        <button id="pause" type="button"></button>
+      <div class="card">
+        <div class="line">
+          <p id="transcriber-line"></p>
+          <button id="pause" type="button"></button>
+        </div>
+        <progress id="transcriber-progress" max="100" hidden></progress>
+        <label class="check"><input id="transcribe-all" type="checkbox"> Transcribe every audiobook that has an EPUB</label>
       </div>
-      <progress id="transcriber-progress" max="100" hidden></progress>
-      <label class="check"><input id="transcribe-all" type="checkbox"> Transcribe every audiobook that has an EPUB</label>
       <div class="filters">
         <input id="search" type="search" placeholder="Search title or author" aria-label="Search title or author">
         <select id="show" aria-label="Which books">
@@ -74,7 +98,7 @@
       <button id="more" type="button" hidden>Show more</button>
       <details id="alone-box" hidden>
         <summary id="alone-title"></summary>
-        <p class="muted">These audiobooks have no EPUB in the same Audiobookshelf item, and none was found that fits without doubt. You can choose one here.</p>
+        <p class="muted">To read along, put the EPUB into the folder of the audiobook. Audiobookshelf may not notice the new file by itself. Open the book there, choose Edit and then Re-Scan. If the e-book is an item of its own in Audiobookshelf, you can choose it here.</p>
         <table>
           <thead><tr><th>Audiobook</th><th>E-book</th></tr></thead>
           <tbody id="alone-list"></tbody>
@@ -85,61 +109,76 @@
     <section id="tab-ai" hidden>
       <h1>AI</h1>
       <p class="muted">Reading along works without any of this. An API key is needed for questions, and it is one of two ways to get summaries, characters and places. The other way is a coding agent such as Claude Code, Codex or GitHub Copilot with the Lorecue skill.</p>
-      <h2>Provider</h2>
-      <div class="fields">
-        <label for="provider">Provider</label>
-        <select id="provider"></select>
-        <label for="custom-url" class="custom-only">Address</label>
-        <input id="custom-url" class="custom-only" placeholder="http://192.0.2.10:8000/v1" spellcheck="false">
-        <label for="ai-key">API key</label>
-        <div class="with-button"><input id="ai-key" type="password" autocomplete="off"><button id="save-ai-key" type="button">Save key</button></div>
-        <label for="model-read">Model for reading books</label>
-        <input id="model-read" list="models" spellcheck="false">
-        <label for="model-ask">Model for questions</label>
-        <input id="model-ask" list="models" spellcheck="false">
-        <label for="effort">Reasoning effort</label>
-        <select id="effort">
-          <option value="">Default of the model</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
-        </select>
-        <label for="language">Language of summaries</label>
-        <input id="language" maxlength="3" placeholder="Language of the book, or a code such as en" spellcheck="false">
-        <label for="context">Longest conversation in tokens</label>
-        <input id="context" type="number" min="30000" max="900000" step="1000">
+      <div class="card">
+        <h2>Provider</h2>
+        <div class="fields">
+          <label for="provider">Provider</label>
+          <select id="provider"></select>
+          <label for="custom-url" class="custom-only">Address</label>
+          <input id="custom-url" class="custom-only" placeholder="http://192.0.2.10:8000/v1" spellcheck="false">
+          <label for="ai-key">API key</label>
+          <div class="with-button"><input id="ai-key" type="password" autocomplete="off"><button id="save-ai-key" type="button">Save key</button></div>
+          <label for="model-read">Model for reading books</label>
+          <input id="model-read" list="models" spellcheck="false">
+          <label for="model-ask">Model for questions</label>
+          <input id="model-ask" list="models" spellcheck="false">
+          <label for="effort">Reasoning effort</label>
+          <select id="effort">
+            <option value="">Default of the model</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+          </select>
+          <label for="language">Language of summaries</label>
+          <input id="language" maxlength="3" placeholder="Language of the book, or a code such as en" spellcheck="false">
+          <label for="context">Longest conversation in tokens</label>
+          <input id="context" type="number" min="30000" max="900000" step="1000">
+        </div>
+        <datalist id="models"></datalist>
+        <p><button id="save-ai" class="primary" type="button">Save</button> <button id="load-models" type="button">Load list of models</button></p>
       </div>
-      <datalist id="models"></datalist>
-      <p><button id="save-ai" class="primary" type="button">Save</button> <button id="load-models" type="button">Load list of models</button></p>
 
-      <h2>Questions in the app</h2>
-      <label class="check"><input id="ask-enabled" type="checkbox"> Users may ask questions about their books</label>
-      <div class="fields">
-        <label for="ask-usd">Daily limit in US dollars, estimated</label>
-        <input id="ask-usd" type="number" min="0" max="1000" step="0.1">
-        <label for="ask-tokens">Daily limit in tokens, for models without a known price</label>
-        <input id="ask-tokens" type="number" min="0" step="100000">
+      <div class="card">
+        <h2>Questions in the app</h2>
+        <label class="check"><input id="ask-enabled" type="checkbox"> Users may ask questions about their books</label>
+        <div class="fields">
+          <label for="ask-usd">Daily limit in US dollars, estimated</label>
+          <input id="ask-usd" type="number" min="0" max="1000" step="0.1">
+          <label for="ask-tokens">Daily limit in tokens, for models without a known price</label>
+          <input id="ask-tokens" type="number" min="0" step="100000">
+        </div>
+        <p id="ask-today" class="muted"></p>
+        <p class="muted">All limits on this page rest on a cautious estimate, because only the provider knows the exact number of tokens. Set a spending limit in your account at the provider as well.</p>
+        <p><button id="save-ask" class="primary" type="button">Save</button></p>
       </div>
-      <p id="ask-today" class="muted"></p>
-      <p class="muted">All limits on this page rest on a cautious estimate, because only the provider knows the exact number of tokens. Set a spending limit in your account at the provider as well.</p>
-      <p><button id="save-ask" class="primary" type="button">Save</button></p>
 
-      <h2>Books being read</h2>
-      <div id="job-list"></div>
+      <div class="card">
+        <h2>Books being read</h2>
+        <div id="job-list"></div>
+      </div>
 
-      <h2>Coding agent</h2>
-      <p class="muted">With the Lorecue skill, an agent such as Claude Code, Codex or GitHub Copilot reads books with your own plan and sends the result here. It asks for the address of this server and for this import token.</p>
-      <p class="muted">Whoever has the token can read the texts of all books on this server and write or replace their summaries. They cannot start paid reading, ask questions, change settings or see keys and backups. Treat it like a password. If it got into the wrong hands, make a new one, and the old one stops working at once.</p>
-      <div class="with-button"><input id="token" type="password" readonly aria-label="Import token"><button id="show-token" type="button">Show</button><button id="new-token" type="button">Make a new one</button></div>
+      <div class="card">
+        <h2>Coding agent</h2>
+        <p class="muted">With the Lorecue skill, an agent such as Claude Code, Codex or GitHub Copilot reads books with your own plan and sends the result here. It asks for the address of this server and for this import token.</p>
+        <p class="muted">Whoever has the token can read the texts of all books on this server and write or replace their summaries. They cannot start paid reading, ask questions, change settings or see keys and backups. Treat it like a password. If it got into the wrong hands, make a new one, and the old one stops working at once.</p>
+        <div class="with-button"><input id="token" type="password" readonly aria-label="Import token"><button id="show-token" type="button">Show</button><button id="new-token" type="button">Make a new one</button></div>
+      </div>
     </section>
 
     <section id="tab-connection" hidden>
       <h1>Connection</h1>
-      <dl id="facts"></dl>
-      <h2>Audiobookshelf API key</h2>
-      <p class="muted">Lorecue uses it to look for books. Create it in Audiobookshelf under Settings, API Keys, for a user who can see all libraries you want to use. Lorecue only reads with it.</p>
-      <div class="with-button"><input id="abs-key" type="password" autocomplete="off" aria-label="Audiobookshelf API key"><button id="save-abs-key" class="primary" type="button">Save key</button></div>
-      <p id="abs-key-state" class="muted"></p>
-      <h2>Library</h2>
-      <p id="scan-line"></p>
-      <p><button id="scan" type="button">Scan now</button></p>
+      <div class="card">
+        <dl id="facts"></dl>
+      </div>
+      <div class="card">
+        <h2>Audiobookshelf API key</h2>
+        <p class="muted">Lorecue uses it to look for books. Create it in Audiobookshelf under Settings, API Keys, for a user who can see all libraries you want to use. Lorecue only reads with it.</p>
+        <div class="with-button"><input id="abs-key" type="password" autocomplete="off" aria-label="Audiobookshelf API key"><button id="save-abs-key" class="primary" type="button">Save key</button></div>
+        <p id="abs-key-state" class="muted"></p>
+      </div>
+
+      <div class="card">
+        <h2>Library</h2>
+        <p id="scan-line"></p>
+        <p><button id="scan" type="button">Scan now</button></p>
+      </div>
     </section>
   </main>
 </div>

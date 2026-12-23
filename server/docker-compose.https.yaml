@@ -1,0 +1,28 @@
+# HTTPS for people who have a domain and no reverse proxy yet. It is explained in README.md under Access from outside.
+services:
+  https:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [server]
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    environment:
+      LORECUE_DOMAIN: "${LORECUE_DOMAIN:?Set LORECUE_DOMAIN to the name under which Lorecue is reached}"
+      LORECUE_TLS: "${LORECUE_TLS:-}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - https:/data
+      - https-config:/config
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    mem_limit: 256m
+    pids_limit: 200
+
+volumes:
+  https:
+  https-config:

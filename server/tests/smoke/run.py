@@ -7,6 +7,7 @@ the smallest one and is really downloaded. The skill for coding agents saves one
 """
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -21,7 +22,7 @@ SERVER, ROOT = HERE.parents[2], HERE.parents[3]
 sys.path.insert(0, str(HERE.parents[1]))
 import fakes                                            # noqa: E402
 
-PORT = "18674"
+PORT, HTTPS_PORT = "18674", "18443"
 CHAPTERS = [
     ("The Harbour", ["Martha walked down to the harbour before the sun came up.", "The old lighthouse was dark, although the lamp should have been burning.",
                      "She counted eleven boats and wondered where the twelfth one had gone.", "A small dog was sitting on the wall and looked out to the sea."]),
@@ -50,6 +51,17 @@ def ask(path, token="reader-token"):
         return json.loads(answer.read())
 
 
+def over_https(path):
+    """Status and answer through Caddy, with a certificate it has made for itself."""
+    trusting = ssl.create_default_context()
+    trusting.check_hostname, trusting.verify_mode = False, ssl.CERT_NONE
+    try:
+        with urllib.request.urlopen(f"https://localhost:{HTTPS_PORT}{path}", timeout=20, context=trusting) as answer:
+            return answer.status, answer.read()
+    except urllib.error.HTTPError as error:
+        return error.code, b""
+
+
 def main():
     folder = Path(tempfile.mkdtemp(prefix="lorecue-smoke-"))
     library, data, keys = folder / "library", folder / "data", folder / "keys"
@@ -69,7 +81,9 @@ def main():
     (keys / "import_token").write_text("smoke-import-token-0123456789")
     env = {**os.environ, "AUDIOBOOKSHELF_URL": f"http://host.docker.internal:{abs_server.http.server_port}", "LIBRARY_DIR": str(library),
            "DATA_DIR": str(data), "KEYS_DIR": str(keys), "PUID": str(os.getuid()), "PGID": str(os.getgid()), "PORT": PORT,
-           "WHISPER_MODEL": "tiny", "KEEP_FREE_MB": "100", "PAUSE_AT_LOAD": "100", "COMPOSE_PROJECT_NAME": "lorecue-smoke"}
+           "WHISPER_MODEL": "tiny", "KEEP_FREE_MB": "100", "PAUSE_AT_LOAD": "100", "COMPOSE_PROJECT_NAME": "lorecue-smoke",
+           "COMPOSE_FILE": "docker-compose.yaml:docker-compose.https.yaml", "LORECUE_DOMAIN": "localhost", "LORECUE_TLS": "tls internal",
+           "HTTP_PORT": "18080", "HTTPS_PORT": HTTPS_PORT}
 
     def compose(*args, **more):
         return run("docker", "compose", *args, cwd=SERVER, env=env, **more)
@@ -90,6 +104,8 @@ def main():
         compose("build")
         compose("up", "-d")
         wait("the check says that everything is fine", lambda: compose("exec", "-T", "server", "lorecue", "check", check=False).returncode == 0, 600)
+        wait("the server answers over HTTPS", lambda: json.loads(over_https("/ping")[1])["service"] == "lorecue", 120)
+        assert [over_https(p)[0] for p in ("/setup", "/setup/app.js", "/setup/api/state", "/v1/books")] == [404, 404, 404, 401]
         compose("exec", "-T", "server", "lorecue", "transcribe", "harbour")
         wait("the book can be read along", lambda: next(b for b in ask("/v1/books")["books"] if b["key"] == "harbour")["timed"], 600)
         text = ask("/v1/books/harbour/text")

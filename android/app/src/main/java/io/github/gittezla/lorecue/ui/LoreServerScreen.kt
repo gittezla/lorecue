@@ -32,9 +32,13 @@ internal class LoreServerScreen(host: Shell, private val first: Boolean = false)
         content.apply {
             if (first) add(ctx.text(s(R.string.lore_server_title), Type.BOOK_TITLE), top = 40)
             else add(ctx.topBar(s(R.string.lore_server), { host.onBack() }).apply { setPadding(0, paddingTop, 0, paddingBottom) })
-            add(ctx.text(s(R.string.lore_server_intro), Type.BODY), top = if (first) 16 else 8)
-            add(ctx.text(s(R.string.lore_server_optional), Type.BODY), top = 12)
-            add(server, top = 24)
+            add(ctx.rows(
+                ctx.item(s(R.string.lore_server_follow), s(R.string.lore_server_follow_text), R.drawable.ic_follow),
+                ctx.item(s(R.string.lore_server_story), s(R.string.lore_server_story_text), R.drawable.ic_story),
+                ctx.item(s(R.string.lore_server_ask), s(R.string.lore_server_ask_text), R.drawable.ic_question),
+            ), top = if (first) 20 else 8)
+            add(ctx.text(s(R.string.lore_server_optional), Type.LABEL, R.color.ink_muted), top = 14)
+            add(server, top = 20)
             add(ctx.text(s(R.string.lore_server_token), Type.LABEL), top = 12)
             add(plain, top = 12)
             add(message, top = 12)

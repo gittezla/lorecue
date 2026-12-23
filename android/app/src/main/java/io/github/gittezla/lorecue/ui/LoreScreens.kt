@@ -85,13 +85,13 @@ internal abstract class KnowledgeScreen(host: Shell, title: String, private val 
     protected fun LinearLayout.people(title: Int, list: List<Lore.Person>) {
         if (list.isEmpty()) return
         add(ctx.heading(s(title)), top = 20, bottom = 2)
-        for (p in list) add(ctx.item(p.name, p.role) { open(p) })
+        for (p in list) add(ctx.item(p.name, p.role, initials = initials(p.name)) { open(p) })
     }
 
     protected fun LinearLayout.topics(title: Int, list: List<Lore.Topic>) {
         if (list.isEmpty()) return
         add(ctx.heading(s(title)), top = 20, bottom = 2)
-        for (t in list) add(ctx.item(t.name, t.text, secondLines = 2) { open(t) })
+        for (t in list) add(ctx.item(t.name, t.text, t.kind.icon, secondLines = 2) { open(t) })
     }
 
     protected fun LinearLayout.links(k: Knowledge, names: List<String>, until: Int) {
@@ -206,6 +206,15 @@ internal val TermKind.label: Int
         TermKind.OBJECT -> R.string.kind_object
         TermKind.EVENT -> R.string.kind_event
         TermKind.CONCEPT -> R.string.kind_concept
+    }
+
+internal val TermKind.icon: Int
+    get() = when (this) {
+        TermKind.PLACE -> R.drawable.ic_place
+        TermKind.GROUP -> R.drawable.ic_group
+        TermKind.OBJECT -> R.drawable.ic_object
+        TermKind.EVENT -> R.drawable.ic_event
+        TermKind.CONCEPT -> R.drawable.ic_text
     }
 
 /** What happened in one finished chapter, and who and what was in it. */

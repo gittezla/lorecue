@@ -4,6 +4,8 @@ import urllib.parse
 from . import net
 
 ADMINS = ("root", "admin")
+COVER = 3_000_000                    # bytes, a small cover is far below that
+PICTURES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"RIFF", "image/webp"))
 
 
 class AbsError(Exception):
@@ -73,6 +75,14 @@ class Abs:
 
     def item(self, token, item):
         return self._json("GET", f"/api/items/{urllib.parse.quote(item, safe='')}?expanded=1", token)
+
+    def cover(self, token, item):
+        """(type, bytes) of a small cover. The type comes from the first bytes, so that nothing but a picture gets through."""
+        data = self._call("GET", f"/api/items/{urllib.parse.quote(item, safe='')}/cover?width=120&format=jpeg", token, timeout=15).body
+        kind = next((k for start, k in PICTURES if data.startswith(start)), "")
+        if not kind or len(data) > COVER:
+            raise AbsError("There is no cover.")
+        return kind, data
 
     def visible(self, token):
         """The ids of all book items this user may see."""

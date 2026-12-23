@@ -106,7 +106,7 @@ class FakeAbs(Server):
 
     def __init__(self, folder):
         super().__init__()
-        self.folder, self.items, self.down = folder, {}, False
+        self.folder, self.items, self.covers, self.down = folder, {}, {}, False
         self.users = {"admin-token": {"id": "u-admin", "username": "ada", "type": "root", "isActive": True},
                       "reader-token": {"id": "u-reader", "username": "ben", "type": "user", "isActive": True},
                       "off-token": {"id": "u-off", "username": "eve", "type": "admin", "isActive": False}}
@@ -152,6 +152,9 @@ class FakeAbs(Server):
         m = re.fullmatch(r"/api/items/([\w-]+)\?expanded=1", path)
         if m and m.group(1) in seen:
             return 200, {}, seen[m.group(1)]
+        m = re.fullmatch(r"/api/items/([\w-]+)/cover\?.*", path)
+        if m and m.group(1) in seen and m.group(1) in self.covers:
+            return 200, {"Content-Type": "image/jpeg"}, self.covers[m.group(1)]
         return 404, {}, b"Not Found"
 
 
