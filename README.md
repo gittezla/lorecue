@@ -72,6 +72,16 @@ own. Start with the first line and add the rest whenever you like.
 | See summaries and characters | The Lorecue server, an EPUB, and an AI that reads the book once. That is an API key, or a coding agent such as Claude Code or Codex with the plan you already have |
 | Ask questions | The Lorecue server, an EPUB and an API key |
 
+## Let an AI agent do it
+
+Open Claude Code, Codex, GitHub Copilot or a similar tool on the machine that runs Audiobookshelf and paste this.
+
+```
+Read https://raw.githubusercontent.com/gittezla/lorecue/main/docs/setup-with-an-agent.md and set up Lorecue for me.
+```
+
+It checks what is there, asks you for two things, starts the Lorecue server and tests it. Keys and passwords you enter yourself. The app you install on your phone, as in steps 1 and 2. If you prefer to do it by hand, follow the steps below.
+
 ## Step by step
 
 Steps 1 and 2 are enough for listening.
@@ -95,16 +105,7 @@ If you do not have one yet, press Go to my library and start listening.
 
 This is a small program that runs in Docker, best on the machine that already runs Audiobookshelf. A small NAS is enough.
 
-The easy way is to let a coding agent do it. Open Claude Code, Codex, GitHub Copilot or a similar tool on that machine and
-paste this.
-
-```
-Read https://raw.githubusercontent.com/gittezla/lorecue/main/docs/setup-with-an-agent.md and set up Lorecue for me.
-```
-
-It checks what is there, asks you for two things, starts the server and tests it. Keys and passwords you enter yourself.
-
-If you prefer to do it by hand, follow [server/README.md](server/README.md). You fill in the address of Audiobookshelf and
+Follow [server/README.md](server/README.md). You fill in the address of Audiobookshelf and
 the folder with your books, and start the server with one command.
 
 ### 4. Connect it with Audiobookshelf
@@ -252,7 +253,7 @@ phone, which server, which agent and which Audiobookshelf version you use.
 
 Most of the code was written with Claude Code.
 
-## Privacy
+## Privacy and security
 
 Lorecue sends nothing to me. There is no tracking and no crash reporting. The app talks to the two servers you enter. The
 Lorecue server downloads the speech model once and otherwise only talks to Audiobookshelf and, if you set one up, to your
