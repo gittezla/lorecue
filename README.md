@@ -1,5 +1,9 @@
 # Lorecue
 
+<a href="docs/media/lorecue.mp4">
+  <img src="docs/media/lorecue.gif" width="100%" alt="A tour of the app in 30 seconds. Listening, reading along, looking up a name, the story so far and a question about the book">
+</a>
+
 Lorecue is a free Android app for the books on your own [Audiobookshelf](https://www.audiobookshelf.org) server. You listen
 to the audiobook, read the e-book, or do both while the text follows the voice.
 
