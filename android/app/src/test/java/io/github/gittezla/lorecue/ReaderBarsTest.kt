@@ -4,8 +4,11 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import io.github.gittezla.lorecue.core.ReadJump
+import io.github.gittezla.lorecue.ui.LibraryScreen
 import io.github.gittezla.lorecue.ui.PageView
 import io.github.gittezla.lorecue.ui.ReaderScreen
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,5 +67,59 @@ class ReaderBarsTest {
         rig.touch(0.9f)
         assertTrue(rig.controls())
         assertTrue(rig.topBar())
+    }
+
+    /** Turning back is no reading on. The way back and the limit for the book knowledge stay. */
+    @Test
+    fun turningBackKeepsTheLimitOfAJump(): Unit = ScreenRig().use { rig ->
+        val read = rig.lorecue.read
+        val from = DemoFrankenstein.start(1)
+        read.setPosition("frankenstein", DemoFrankenstein.start(5))
+        read.setJump("frankenstein", ReadJump(from, from))
+        rig.open { ReaderScreen(it, "frankenstein", null) }
+        rig.waitFor("The page") { rig.texts().none { it == "Loading" } }
+        repeat(ReadJump.TURNS + 2) { rig.touch(0.1f) }
+        assertEquals(ReadJump(from, from), read.jump("frankenstein"))
+        rig.touch(0.9f)
+        assertEquals(1, read.jump("frankenstein").turns)
+    }
+
+    /** Turning the phone makes a new activity. The reader of the old one no longer holds on to the text. */
+    @Test
+    fun aClosedActivityLetsGoOfTheText(): Unit = ScreenRig().use { rig ->
+        val read = rig.lorecue.read
+        rig.open { ReaderScreen(it, "frankenstein", null) }
+        rig.waitFor("The page") { rig.texts().none { it == "Loading" } }
+        read.drop("frankenstein")
+        assertTrue("open in a reader", read.cached("frankenstein"))
+        rig.shell.onDestroy()
+        read.drop("frankenstein")
+        assertFalse(read.cached("frankenstein"))
+    }
+
+    /** The account changed while the last page was open. Closing it must not note the book as read for the next account. */
+    @Test
+    fun theLastPageCountsOnlyForItsAccount(): Unit = ScreenRig().use { rig ->
+        val read = rig.lorecue.read
+        fun lastPage() {
+            read.prefetch("frankenstein")
+            read.setPosition("frankenstein", DemoFrankenstein.start(25) - 1)
+            val reader = rig.open { ReaderScreen(it, "frankenstein", null) }
+            fun call(name: String, vararg args: Int): Any? =
+                ReaderScreen::class.java.getDeclaredMethod(name, *Array(args.size) { Int::class.java }).apply { isAccessible = true }.invoke(reader, *args.toTypedArray())
+            // The last sentence can begin on the page before
+            rig.waitFor("The last page") { call("lastPage") == true || call("turn", 1) == null && call("lastPage") == true }
+            assertEquals("not read before it is left", DemoFrankenstein.start(25) - 1, read.position("frankenstein")!!.sentence)
+        }
+        lastPage()
+        rig.open { LibraryScreen(it) }
+        val end = read.position("frankenstein")!!.sentence
+        assertTrue("$end", end >= DemoFrankenstein.start(25))
+
+        lastPage()
+        read.clear()
+        read.refreshList()
+        rig.open { LibraryScreen(it) }
+        assertEquals(null, read.position("frankenstein"))
     }
 }

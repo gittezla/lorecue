@@ -17,6 +17,7 @@ import io.github.gittezla.lorecue.download.Downloads
 class ResumeReceiver : MediaButtonReceiver() {
     public override fun shouldStartForegroundService(context: Context, intent: Intent): Boolean {
         val lorecue = Lorecue.get(context)
+        if (lorecue.leaving) return false
         val id = lorecue.prefs.lastBookId.ifEmpty { return false }
         val book = lorecue.db.book(id)?.takeIf { it.hasDetail } ?: return false
         return lorecue.api.loggedIn || lorecue.downloads.info(book).state == Downloads.State.DONE

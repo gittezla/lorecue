@@ -215,4 +215,157 @@ class BackupTest {
         val json = BackupJson.format(good)
         assertEquals(BackupJson.hash(json), BackupJson.hash(BackupJson.format(BackupJson.parse(JSONObject(json.toString())))))
     }
+
+    /** A backup that is broken or newer than the app is not "no backup". Otherwise the app would replace it. */
+    @Test
+    fun anUnreadableBackupIsNotReplaced() {
+        store.setPosition("e-9", 3, at = 1)
+        for (body in listOf("""{"at":"2026-12-19T08:30:00Z"}""", """{"data":{"format":2,"books":{}}}""", "<html>", """{"data":"broken"}""")) {
+            server = body
+            assertEquals(body, Result.FAILED, backup.run())
+            assertEquals(body, server)
+        }
+        assertEquals(0, sent)
+        assertFalse(prefs.backupAnswered)
+    }
+
+    /** Another account is signed in. The data of the old one does not go into its backup, and its backup does not come here. */
+    @Test
+    fun anotherAccountIsLeftAlone() {
+        var same = false
+        val other = ServerBackup(store, prefs, { server }, { sent++ }, now = { clock }, sameAccount = { same })
+        store.setPosition("e-9", 3, at = 1)
+        assertEquals(Result.OTHER_ACCOUNT, other.run())
+        onServer(good)
+        assertTrue(runCatching { other.restore(checkNotNull(other.saved())) }.isFailure)
+        assertEquals(setOf("e-9"), store.backup().books.keys)
+        assertEquals(0, sent)
+        same = true
+        assertEquals(Result.OFFER, other.run())
+    }
+
+    /** Somebody goes on reading while a backup is restored. The later position and the new bookmarks stay. */
+    @Test
+    fun readingDuringTheRestoreIsKept() {
+        store.setPosition("e-1", 90, at = 400)
+        val reading = kotlin.concurrent.thread {
+            for (i in 0 until 300) {
+                store.setPosition("e-1", 100 + i, at = 1000L + i)
+                store.toggleBookmark("e-1", 1000 + i)
+            }
+        }
+        // Every round has something new, so every round writes
+        val rounds = 2000 until 2100
+        for (i in rounds) store.restore(Backup(mapOf("e-1" to BackupBook(ReadMark(80, 500), listOf(ReadMark(i, 1))))))
+        reading.join()
+        assertEquals(399, store.position("e-1")?.sentence)
+        assertEquals((1000 until 1300) + rounds, store.bookmarks("e-1").map { it.sentence })
+    }
+
+    /** Another Lorecue server is set while a backup is on its way. The new server is asked first what it holds. */
+    @Test
+    fun anotherServerIsAskedFirst() {
+        store.setPosition("e-9", 4)
+        assertEquals(Result.SAVED, backup.run())
+        store.setPosition("e-9", 5)
+        val waiting = java.util.concurrent.CountDownLatch(1)
+        lateinit var auto: Thread
+        backup.reset {
+            // The automatic one comes at the worst moment, with the new address already set
+            auto = kotlin.concurrent.thread { waiting.countDown(); backup.run() }
+            waiting.await()
+            Thread.sleep(100)
+            onServer(good)
+        }
+        auto.join()
+        assertNotNull(backup.offer)
+        assertEquals(1, sent)
+    }
+
+    /** Another phone of the same account has backed up since. Before signing out here, both together go up. */
+    @Test
+    fun signingOutKeepsWhatOnlyThisPhoneHas() {
+        store.toggleBookmark("e-9", 4)
+        assertEquals(Result.SAVED, backup.run())
+        onServer(good)
+        assertEquals(Result.SAVED, backup.secure())
+        assertEquals(setOf("e-1", "e-2", "e-9"), checkNotNull(backup.saved()).books.keys)
+        assertFalse(backup.unsaved)
+        // Everything is there now, so nothing more is sent
+        assertEquals(Result.UNCHANGED, backup.secure())
+        assertEquals(2, sent)
+        // If nobody can tell, it counts as not saved
+        failure = IOException("gone")
+        assertEquals(Result.OFFLINE, backup.secure())
+        assertTrue(backup.unsaved)
+    }
+
+    /** The same with something new on this phone, which would be sent anyway. */
+    @Test
+    fun signingOutKeepsWhatAnotherPhoneHas() {
+        store.toggleBookmark("e-9", 4)
+        assertEquals(Result.SAVED, backup.run())
+        onServer(good)
+        store.toggleBookmark("e-9", 5)
+        assertEquals(Result.SAVED, backup.secure())
+        val saved = checkNotNull(backup.saved())
+        assertEquals(setOf("e-1", "e-2", "e-9"), saved.books.keys)
+        assertEquals(listOf(4, 5), saved.books.getValue("e-9").marks.map { it.sentence })
+        assertFalse(backup.unsaved)
+    }
+
+    /** With a single phone a deleted bookmark does not come back through signing out. */
+    @Test
+    fun signingOutBringsNothingDeletedBack() {
+        store.toggleBookmark("e-9", 4)
+        store.toggleBookmark("e-9", 5)
+        store.setPosition("e-9", 6, 33.5)
+        assertEquals(Result.SAVED, backup.run())
+        store.toggleBookmark("e-9", 4)
+        assertEquals(Result.SAVED, backup.secure())
+        assertEquals(listOf(5), checkNotNull(backup.saved()).books.getValue("e-9").marks.map { it.sentence })
+        // The server has lost its backup
+        server = null
+        assertEquals(Result.SAVED, backup.secure())
+        assertFalse(backup.unsaved)
+    }
+
+    /** The other phone's part stays in the backup, however often this one backs up afterwards. */
+    @Test
+    fun twoPhonesShareOneBackup() {
+        store.toggleBookmark("e-9", 4)
+        assertEquals(Result.SAVED, backup.run())
+        onServer(good)
+        for (sentence in 5..7) {
+            store.toggleBookmark("e-9", sentence)
+            assertEquals(Result.SAVED, backup.run())
+            assertEquals(setOf("e-1", "e-2", "e-9"), checkNotNull(backup.saved()).books.keys)
+            assertEquals(Result.UNCHANGED, backup.run())
+        }
+        assertEquals("nothing of it comes to this phone unasked", setOf("e-9"), store.backup().books.keys)
+        assertFalse(backup.unsaved)
+    }
+
+    /** Somebody said no to the backup. It is replaced and not mixed in. */
+    @Test
+    fun aDeclinedBackupIsNotMixedIn() {
+        onServer(good)
+        store.toggleBookmark("e-9", 4)
+        assertEquals(Result.OFFER, backup.run())
+        backup.decline()
+        assertEquals(Result.SAVED, backup.run())
+        assertEquals(setOf("e-9"), checkNotNull(backup.saved()).books.keys)
+    }
+
+    /** An update from a version that did not note what is on the server. Deleting still works with a single phone. */
+    @Test
+    fun anUpdateKnowsItsOwnBackup() {
+        store.toggleBookmark("e-9", 4)
+        store.toggleBookmark("e-9", 5)
+        assertEquals(Result.SAVED, backup.run())
+        context.getSharedPreferences("settings", 0).edit().remove("backupThere").commit()
+        store.toggleBookmark("e-9", 4)
+        assertEquals(Result.SAVED, backup.run())
+        assertEquals(listOf(5), checkNotNull(backup.saved()).books.getValue("e-9").marks.map { it.sentence })
+    }
 }

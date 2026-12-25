@@ -2,9 +2,12 @@ package io.github.gittezla.lorecue
 
 import io.github.gittezla.lorecue.core.ApiException
 import io.github.gittezla.lorecue.core.AuthException
+import io.github.gittezla.lorecue.data.ReadJson
+import io.github.gittezla.lorecue.data.StorageFull
 import io.github.gittezla.lorecue.net.AbsApi
 import io.github.gittezla.lorecue.net.AbsJson
 import io.github.gittezla.lorecue.net.DeviceInfo
+import io.github.gittezla.lorecue.net.LoreApi
 import io.github.gittezla.lorecue.net.SignInException
 import io.github.gittezla.lorecue.net.TokenStore
 import io.github.gittezla.lorecue.net.Tokens
@@ -36,6 +39,7 @@ class AbsApiTest {
     private var saved: Tokens? = Tokens("old", "renew", "u1", "sam")
     private var refresh: () -> MockResponse = { json("{}") }
     private var login: () -> MockResponse = { json("{}") }
+    private var full = false
     private val gone = HashSet<String>()
     private val seen = ArrayList<RecordedRequest>()
 
@@ -45,7 +49,7 @@ class AbsApiTest {
     private val api by lazy {
         AbsApi({ url() }, object : TokenStore {
             override fun load() = saved
-            override fun save(tokens: Tokens?) { saved = tokens }
+            override fun save(tokens: Tokens?) { if (full && tokens != null) throw StorageFull() else saved = tokens }
         }, { DeviceInfo("g", "h", "m", 34, "0") }) { null }
     }
 
@@ -79,7 +83,7 @@ class AbsApiTest {
         login = { json(fresh) }
         api.login(url(), "sam", "a password")
         assertTrue(api.loggedIn)
-        assertEquals(Tokens("new", "renew2", "u1", "sam"), saved)
+        assertEquals(Tokens("new", "renew2", "u1", "sam", url().trimEnd('/')), saved)
         val request = seen.single()
         assertEquals("true", request.headers["x-return-tokens"])
         assertEquals("a password", JSONObject(request.body!!.utf8()).getString("password"))
@@ -180,5 +184,158 @@ class AbsApiTest {
         assertTrue(books[1].ebook)
         assertFalse(books[1].hasAudio)
         assertEquals("", books[1].author)
+    }
+
+    /** A redirect leads to an address nobody entered. Neither the password nor the tokens go there. */
+    @Test
+    fun nothingFollowsARedirect() {
+        val other = MockWebServer().apply { start() }
+        try {
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(307).setHeader("Location", other.url(request.url.encodedPath).toString()).build()
+            }
+            assertEquals(SignInException.Problem.REFUSED, assertThrows(SignInException::class.java) { api.login(url(), "sam", "x") }.problem)
+            assertThrows(AuthException::class.java) { api.allProgress() }
+            assertTrue("the app can say that the server has moved", api.moved)
+            assertTrue("the tokens stay", api.loggedIn)
+            api.media.newCall(Request.Builder().url(api.coverUrl("a")).build()).execute().use { assertEquals(307, it.code) }
+            assertEquals(0, other.requestCount)
+        } finally {
+            other.close()
+        }
+    }
+
+    /** If the tokens cannot be stored the sign-in failed. Renewed ones count until the app closes. */
+    @Test
+    fun aFullStorageFailsTheSignInButNotTheRenewal() {
+        full = true
+        refresh = { json(fresh) }
+        assertTrue(api.allProgress().isEmpty())
+        assertEquals("old", saved?.access)
+        assertTrue(api.loggedIn)
+        full = false
+        api.logout()
+        full = true
+        login = { json(fresh) }
+        assertThrows(StorageFull::class.java) { api.login(url(), "sam", "x") }
+        assertFalse(api.loggedIn)
+    }
+
+    /** One entry without a position does not hold up the other books. Without the whole list the answer does not count. */
+    @Test
+    fun oneUnreadablePositionDoesNotStopTheOthers() {
+        val body = """{"mediaProgress":[{"libraryItemId":"a","currentTime":null},{"libraryItemId":"b","currentTime":12.5},{"currentTime":3}]}"""
+        assertEquals(setOf("b"), AbsJson.allProgress(body).keys)
+        assertThrows(org.json.JSONException::class.java) { AbsJson.allProgress("{}") }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = json("""{"libraryItemId":"a","currentTime":null}""")
+        }
+        assertThrows(ApiException::class.java) { api.getProgress("a") }
+    }
+
+    /** Ids from the server become file names. Whatever could lead out of the folder does not get in. */
+    @Test
+    fun strangeIdsAreRefused() {
+        fun item(id: String, ino: String, ext: String) = """{"id":"$id","media":{"duration":1,"tracks":[{"ino":"$ino","metadata":{"ext":"$ext"}}]}}"""
+        assertEquals(".mp3", AbsJson.item(item("a-1", "12", ".mp3")).tracks.single().ext)
+        assertEquals(".bin", AbsJson.item(item("a-1", "12", "/../../x")).tracks.single().ext)
+        for ((id, ino) in listOf("../away" to "12", "a-1" to "../../databases/x.db", "" to "1", "a" to "a/b")) {
+            assertThrows("$id $ino", IllegalArgumentException::class.java) { AbsJson.item(item(id, ino, ".mp3")) }
+        }
+        val keys = ReadJson.entries("""{"books":[{"key":"e-1"},{"key":"../../shared_prefs/x"},{"key":""},{"title":"none"}]}""").map { it.key }
+        assertEquals(listOf("e-1"), keys)
+    }
+
+    /** The app was ended after storing the tokens of a new server and before storing its address. The old server must not get them. */
+    @Test
+    fun tokensOfAnotherAddressAreNotUsed() {
+        saved = Tokens("new", "renew", "u1", "sam", "https://other.example")
+        assertFalse(api.loggedIn)
+        assertThrows(AuthException::class.java) { api.allProgress() }
+        assertTrue(seen.isEmpty())
+    }
+
+    /** Older versions stored no address. An update signs nobody out, and renewing keeps the address. */
+    @Test
+    fun tokensWithoutAnAddressStillCount() {
+        assertTrue(api.loggedIn)
+        saved = null
+        login = { json(fresh.replace("\"new\"", "\"expired\"")) }
+        refresh = { json(fresh) }
+        api.login(url(), "sam", "x")
+        api.allProgress()
+        assertEquals("new", saved?.access)
+        assertEquals(url().trimEnd('/'), saved?.server)
+    }
+
+    private fun signInAs(user: String, address: String = url()) {
+        login = { json(fresh.replace("u1", user)) }
+        api.login(address, user, "x")
+    }
+
+    /** A call of one account is on its way while another one signs in. It is not repeated with the new token. */
+    @Test
+    fun aCallIsNotRepeatedForSomebodyElse() {
+        val arrived = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val normal = server.dispatcher
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.headers["Authorization"] == "Bearer old") {
+                    arrived.countDown()
+                    answer.await(5, TimeUnit.SECONDS)
+                }
+                return normal.dispatch(request)
+            }
+        }
+        var problem: Throwable? = null
+        val call = thread { problem = runCatching { api.patchProgress("book", 1.0, 2.0, 3) }.exceptionOrNull() }
+        assertTrue(arrived.await(5, TimeUnit.SECONDS))
+        signInAs("u2")
+        answer.countDown()
+        call.join()
+        assertTrue("$problem", problem is AuthException)
+        assertTrue(seen.none { it.method == "PATCH" && it.headers["Authorization"] == "Bearer new" })
+        api.allProgress()
+    }
+
+    /** The new tokens are there a moment before the new address. The old server does not see them. */
+    @Test
+    fun theOldServerNeverSeesNewTokens() {
+        MockWebServer().use { other ->
+            other.start()
+            other.enqueue(json(fresh))
+            other.enqueue(json("{}"))
+            api.login(other.url("/").toString(), "sam", "x")
+            assertThrows(AuthException::class.java) { api.allProgress() }
+            assertTrue(seen.none { it.headers["Authorization"] == "Bearer new" || it.url.encodedPath == "/auth/refresh" })
+            other.takeRequest()
+            // Signing out goes to the server the tokens are from
+            api.logout()
+            assertEquals("/logout", other.takeRequest(5, TimeUnit.SECONDS)?.url?.encodedPath)
+        }
+    }
+
+    /** Signing in ends a sync, but not a question that costs money. */
+    @Test
+    fun signingInLeavesQuestionsAlone() {
+        signInAs("u1")
+        val arrived = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                arrived.countDown()
+                answer.await(5, TimeUnit.SECONDS)
+                return json("{\"answer\":\"The butler.\"}")
+            }
+        }
+        val lore = LoreApi({ url().trimEnd('/') }, api)
+        var said = ""
+        val asking = thread { said = runCatching { lore.ask("k", "{}") }.getOrElse { "$it" } }
+        assertTrue(arrived.await(5, TimeUnit.SECONDS))
+        api.cancel()
+        answer.countDown()
+        asking.join()
+        assertTrue(said, "butler" in said)
     }
 }

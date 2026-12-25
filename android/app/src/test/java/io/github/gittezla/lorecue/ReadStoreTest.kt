@@ -318,7 +318,7 @@ class ReadStoreTest {
         s.prefetch("e")
         assertFalse(s.current("e"))
         assertEquals(8, s.loadLocal("e")?.sentences?.size)
-        s.close("e")
+        s.close()
         s.prefetch("e")
         assertTrue(s.current("e"))
         assertEquals(6, s.loadLocal("e")?.sentences?.size)
@@ -381,5 +381,92 @@ class ReadStoreTest {
         assertFalse(s.refreshList())
         assertEquals(1, s.all().size)
         assertNull(runCatching { ReadJson.book("[]") }.getOrNull())
+    }
+
+    /** Without a network, opening asks the server once and not twice. */
+    @Test
+    fun openingWithoutNetworkAsksOnce() {
+        list(entry("k"))
+        assertTrue(s.refreshList())
+        online = false
+        assertNull(s.open("k"))
+        assertEquals(1, asked.count { it == "text k" })
+    }
+
+    /** A damaged file is fetched again, at once or the next time there is a network. The user's places stay. */
+    @Test
+    fun aDamagedTextIsFetchedAgain() {
+        list(entry("k"))
+        text("k", before)
+        assertTrue(s.refreshList())
+        s.load("k")
+        s.setPosition("k", 5, at = 77)
+        java.io.File(ApplicationProvider.getApplicationContext<android.content.Context>().filesDir, "texts/k.json.gz").writeBytes(byteArrayOf(1, 2, 3))
+        val again = make()
+        online = false
+        assertNull(again.open("k"))
+        online = true
+        assertEquals(8, again.open("k")?.sentences?.size)
+        assertEquals(5, again.position("k")?.sentence)
+        assertEquals("v1", again.version("k"))
+    }
+
+    /** Two readers with the same text. When the upper one closes, the text still stays for the lower one. */
+    @Test
+    fun theTextStaysWhileAnyReaderIsOpen() {
+        list(entry("k"))
+        text("k", before)
+        assertTrue(s.refreshList())
+        s.open("k", holder = "lower")
+        s.open("k", holder = "upper")
+        s.close("upper")
+        list(entry("k", "v2"))
+        text("k", after, "v2")
+        assertTrue(s.refreshList())
+        s.prefetch("k")
+        assertEquals("v1", s.version("k"))
+        s.close("lower")
+        s.prefetch("k")
+        assertEquals("v2", s.version("k"))
+    }
+
+    /** Somebody signs out while a text or the list is on its way. None of it is on the phone afterwards. */
+    @Test
+    fun nothingArrivesAfterSigningOut() {
+        list(entry("k"))
+        text("k", before)
+        var wipe = false
+        lateinit var late: ReadStore
+        late = ReadStore(
+            ApplicationProvider.getApplicationContext(),
+            { if (wipe) late.clear(); listing },
+            { key -> if (wipe) late.clear(); texts.getValue(key).toByteArray() },
+        )
+        assertTrue(late.refreshList())
+        wipe = true
+        assertNull(late.load("k"))
+        assertFalse(late.cached("k"))
+        assertFalse(late.refreshList())
+        assertTrue(late.all().isEmpty())
+        // An answer without a list does not empty the one that is there
+        wipe = false
+        assertTrue(late.refreshList())
+        listing = "{}"
+        assertFalse(late.refreshList())
+        assertEquals(1, late.all().size)
+    }
+
+    /** The server answered, and only storing the list failed. That is not the same as being offline. */
+    @Test
+    fun theListCountsWithAFullStorage() {
+        val file = java.io.File(ApplicationProvider.getApplicationContext<android.content.Context>().filesDir, "texts/list.json")
+        java.io.File(file, "x").mkdirs()
+        list(entry("k", itemId = "item"))
+        assertTrue(s.refreshList())
+        assertEquals("k", s.entryForItem("item")?.key)
+        assertEquals(true, canAsk)
+        file.deleteRecursively()
+        assertTrue("fetched again although it is new", s.refreshList(60_000))
+        assertEquals("k", make().entryForItem("item")?.key)
     }
 }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.3
+
+This version is about keeping your data safe when something goes wrong.
+
+- When the phone is full, the app says so. Your position stays in the player, and an answer to a question stays on the screen until it can be stored
+- Signing out sends your positions and your backup first. If something could not be sent, the app says what would be lost before it deletes anything
+- When another account signs in, the app asks before the data of the previous one is deleted. If you cancel, everything stays
+- Two phones with the same account no longer replace each other's backup
+- If an address leads to another server, the app shows it to you before your password goes there
+- Downloads continue more reliably, and the app says why one does not go on. "On this phone" lists only complete audiobooks
+- After changing the Lorecue server, the app looks for a backup there before it sends its own
+- One unreadable position no longer stops the sync of all other books
+- The play button of a headset works more reliably when a book takes long to load
+
 ## 0.7.2
 
 - The settings lead to the project page on GitHub, and the page that asks for a Lorecue server leads to the guide

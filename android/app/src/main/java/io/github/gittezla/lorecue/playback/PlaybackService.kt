@@ -2,15 +2,22 @@
 
 package io.github.gittezla.lorecue.playback
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.database.sqlite.SQLiteException
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -50,6 +57,7 @@ import io.github.gittezla.lorecue.core.Note
 import io.github.gittezla.lorecue.core.ProgressState
 import io.github.gittezla.lorecue.core.SyncEvent
 import io.github.gittezla.lorecue.download.Downloads
+import io.github.gittezla.lorecue.download.present
 import io.github.gittezla.lorecue.sync.SyncReason
 import kotlin.math.abs
 
@@ -107,6 +115,9 @@ class PlaybackService : MediaLibraryService() {
     private var shownChapter: Double? = null
     private var carRefreshAt = 0L
 
+    /** So many books are being loaded for the player. Only on the main thread. */
+    private var loading = 0
+
     // Sleep timer: a time (elapsedRealtime) or a position in the book to stop at
     private var sleepAt = 0L
     private var sleepAtBookTime: Double? = null
@@ -139,7 +150,7 @@ class PlaybackService : MediaLibraryService() {
     private fun keep(write: () -> Unit) {
         try {
             write()
-            if (lastError == notSaved) lastError = null
+            if (lastError == notSaved && lorecue.recorder.unwritten == null) lastError = null
         } catch (e: SQLiteException) {
             if (lastError != notSaved) lorecue.log("The position could not be stored (${e.javaClass.simpleName})")
             lastError = notSaved
@@ -161,11 +172,14 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private val downloadsShown = HashMap<String, Boolean>()
+
     private val onDownload: (String) -> Unit = { id ->
-        val b = book
+        val done = lorecue.db.book(id)?.let { lorecue.downloads.info(it).state == Downloads.State.DONE } == true
         // Also during playback: from the next play on the audio then comes from the phone
-        if (b != null && id == b.id && lorecue.downloads.info(b).state == Downloads.State.DONE) stale = true
-        carChanged(CarTree.DOWNLOADED)
+        if (id == book?.id && done) stale = true
+        // While downloading this comes every second, but the list in the car only changes at the start and at the end
+        if (downloadsShown.put(id, done) != done) carChanged(CarTree.DOWNLOADED)
     }
 
     /** The server changed the loaded book (file replaced, new chapters): prepare it again before the next play. */
@@ -176,7 +190,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val onSyncEvent: (SyncEvent) -> Unit = { e ->
         // A position taken over from the server for the loaded book: move the player there too while nothing plays
-        if (e is SyncEvent.Adopted && e.itemId == book?.id && !exo.playWhenReady) seekSilently(e.to)
+        if (e is SyncEvent.Adopted && e.itemId == book?.id && e.itemId != lorecue.recorder.unwritten && !exo.playWhenReady) seekSilently(e.to)
     }
 
     override fun onCreate() {
@@ -213,6 +227,80 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    /**
+     * The play button ([ResumeReceiver]) starts this service in the foreground, and Android ends the app if there is no
+     * notification a few seconds later. Usually Media3 shows one when playback begins. If loading takes longer, or
+     * somebody pauses before that, a plain one steps in here.
+     */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val result = super.onStartCommand(intent, flags, startId)
+        // Skipping in the notification of a paused book comes this way too and must not close the player
+        if (intent?.action == Intent.ACTION_MEDIA_BUTTON && (!loaded || asksToPlay(intent))) {
+            // The time runs from the first press, further ones must not put it off
+            if (!foregroundDue) main.postDelayed(foreground, FOREGROUND_MS)
+            foregroundDue = true
+        }
+        return result
+    }
+
+    private fun asksToPlay(intent: Intent): Boolean =
+        IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)?.keyCode in
+            setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK)
+
+    /** [foreground] is waiting for its turn. */
+    private var foregroundDue = false
+
+    private val foreground = object : Runnable {
+        /** The plain notification is up, and the service waits for something to play. */
+        private var placeholder = false
+
+        override fun run() {
+            foregroundDue = false
+            if (exo.isPlaying) {
+                placeholder = false
+                return
+            }
+            if (!placeholder) {
+                if (inForeground()) return
+                placeholder = true
+                showPlaceholder()
+            }
+            if (wantsToPlay || loading > 0) {
+                foregroundDue = true
+                main.postDelayed(this, FOREGROUND_MS)
+                return
+            }
+            placeholder = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun inForeground(): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) foregroundServiceType != 0
+        else getSystemService(NotificationManager::class.java).activeNotifications.any {
+            // The one of a paused book can still be there although the service is no longer in the foreground
+            it.id == DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID && it.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0
+        }
+    }.getOrDefault(false)
+
+    private fun showPlaceholder() {
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(START_CHANNEL, getString(R.string.channel_start), NotificationManager.IMPORTANCE_LOW))
+        val note = Notification.Builder(this, START_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.play_starting))
+            .build()
+        // The same number as Media3 uses, so that its notification replaces this one
+        val id = DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(id, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(id, note)
+        } catch (e: IllegalStateException) {
+            // Android 12 and newer refuse this if the service was not started in the foreground. Then it needs no notification either
+            lorecue.log("No notification while loading (${e.javaClass.simpleName})")
+        }
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (!exo.playWhenReady || exo.mediaItemCount == 0) stopSelf()
@@ -339,6 +427,7 @@ class PlaybackService : MediaLibraryService() {
      * middle of it.
      */
     private fun gatePlay(start: () -> Unit) {
+        if (lorecue.leaving || !lorecue.sameAccount) return
         // The chosen book just failed to load: do not play the previous one instead
         if (failedLoadAt > 0 && SystemClock.elapsedRealtime() - failedLoadAt < FAILED_LOAD_MS) {
             failedLoadAt = 0
@@ -365,7 +454,7 @@ class PlaybackService : MediaLibraryService() {
                 }
                 lorecue.playingItem = b.id
                 // A position taken over from the server that has not reached the player yet
-                lorecue.db.progress(b.id)?.let { local -> if (!local.dirty && abs(local.time - position()) > 1.0) seekSilently(local.time) }
+                lorecue.db.progress(b.id)?.let { local -> if (!local.dirty && b.id != lorecue.recorder.unwritten && abs(local.time - position()) > 1.0) seekSilently(local.time) }
                 val at = silentTarget ?: position()
                 if (exo.playbackState == Player.STATE_ENDED || at >= b.duration - ProgressState.END_S) {
                     seekBook(0.0, Note.RESTARTED)
@@ -650,7 +739,7 @@ class PlaybackService : MediaLibraryService() {
     private fun carData(withChapters: Boolean): CarTree.Data {
         val books = lorecue.db.books(lorecue.prefs.libraryId)
         val progress = lorecue.db.allProgress().associateBy { it.itemId }
-        val downloaded = lorecue.downloads.downloadedIds().filter { id -> lorecue.db.book(id)?.let { lorecue.downloads.info(it).state == Downloads.State.DONE } == true }.toSet()
+        val downloaded = lorecue.downloads.completeIds()
         val currentId = book?.id ?: lorecue.prefs.lastBookId
         var current = currentId.takeIf { it.isNotEmpty() }?.let { lorecue.db.book(it) }
         if (withChapters && current != null && !current.hasDetail) current = runCatching { lorecue.refreshBook(current.id) }.getOrDefault(current)
@@ -717,15 +806,21 @@ class PlaybackService : MediaLibraryService() {
         announceOnly: Boolean = false,
     ): ListenableFuture<MediaItemsWithStartPosition> {
         val result = SettableFuture.create<MediaItemsWithStartPosition>()
+        if (!announceOnly) {
+            loading++
+            result.addListener({ loading-- }, { main.post(it) })
+        }
+        val account = lorecue.round
         lorecue.playIo.execute {
             try {
+                check(!lorecue.leaving) { "somebody is signing out" }
                 val bookId = requestedId.ifEmpty {
                     val found = query?.takeIf { it.isNotBlank() }?.let { CarTree.search(lorecue.db.books(lorecue.prefs.libraryId), it).firstOrNull()?.id }
                     found ?: lorecue.prefs.lastBookId
                 }
                 if (bookId.isEmpty()) throw IllegalStateException("no book chosen")
                 val b = lorecue.db.book(bookId)?.takeIf { it.hasDetail } ?: lorecue.refreshBook(bookId)
-                val complete = lorecue.db.files(bookId).filter { it.complete && java.io.File(it.path).exists() }.associate { it.ino to it.path }
+                val complete = lorecue.db.files(bookId).filter { it.complete && it.present() }.associate { it.ino to it.path }
                 // Through our own provider, so that the car can read the cover too
                 val meta = MediaMetadata.Builder()
                     .setTitle(b.title).setArtist(b.author).setAlbumTitle(b.title).setArtworkUri(CoverProvider.uri(this, bookId))
@@ -745,6 +840,11 @@ class PlaybackService : MediaLibraryService() {
                 val target = chapterStart ?: startAt
                 val targetNote = if (chapterStart != null) Note.CHAPTER else note
                 main.post {
+                    // Signed out while this was reading. The book belongs to the old account
+                    if (lorecue.leaving || account != lorecue.round) {
+                        result.setException(IllegalStateException("signed out"))
+                        return@post
+                    }
                     val same = book?.id == bookId && exo.mediaItemCount > 0
                     if (book?.id != bookId) {
                         notePause()
@@ -790,6 +890,9 @@ class PlaybackService : MediaLibraryService() {
         private const val FAILED_LOAD_MS = 2000L
         private const val SAVE_AGAIN_MS = 30_000L
 
+        /** Android gives a service that was started in the foreground five seconds for its notification. */
+        private const val FOREGROUND_MS = 3500L
+        private const val START_CHANNEL = "start"
 
         private const val BUFFER_MIN_MS = 5 * 60_000
         private const val BUFFER_MAX_MS = 10 * 60_000

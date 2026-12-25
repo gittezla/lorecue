@@ -155,6 +155,8 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
 
     override fun commitSynced(itemId: String, expectVersion: Long, server: ServerProgress): Boolean = tx { db ->
         val old = progressIn(db, itemId)
+        // Signed out and deleted in the meantime. An empty row would count as a synced position 0 later
+        if (old == null && expectVersion > 0) return@tx false
         val clean = (old?.version ?: 0L) == expectVersion
         val cv = ContentValues().apply {
             put("itemId", itemId)
@@ -172,9 +174,10 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
         clean
     }
 
-    override fun adoptServer(itemId: String, expectVersion: Long, server: ServerProgress): Boolean = tx { db ->
+    override fun adoptServer(itemId: String, expectVersion: Long, server: ServerProgress, noteAt: Long?): Boolean = tx { db ->
         val old = progressIn(db, itemId)
         if ((old?.version ?: 0L) != expectVersion || old?.dirty == true) return@tx false
+        if (noteAt != null) addHistory(itemId, noteAt, server.time, old?.time ?: 0.0, Note.FROM_SERVER)
         val cv = ContentValues().apply {
             put("itemId", itemId)
             put("time", server.time)
@@ -230,7 +233,7 @@ class Db(context: Context, name: String? = "lorecue.db") : SQLiteOpenHelper(cont
     override fun addHistory(itemId: String, at: Long, time: Double, fromTime: Double?, note: Note) = tx { db ->
         db.execSQL(
             "INSERT INTO history(itemId, at, time, fromTime, note) VALUES(?,?,?,?,?)",
-            arrayOf(itemId, at, time, fromTime, note.key),
+            arrayOf<Any?>(itemId, at, time, fromTime, note.key),
         )
         // Keep the latest 300 entries of each book
         db.execSQL(

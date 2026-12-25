@@ -3,6 +3,7 @@ package io.github.gittezla.lorecue.ui
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
@@ -65,7 +66,7 @@ internal abstract class Screen(val host: Shell) {
 
 /**
  * The whole app as one view: a stack of [Screen]s, above the mini player and the notices of the sync. The activity
- * passes on [onStart], [onStop] and [onBack].
+ * passes on [onStart], [onStop], [onDestroy] and [onBack].
  */
 @SuppressLint("ViewConstructor") // Never created from a layout file
 internal class Shell(context: Context, routes: List<String> = emptyList()) : FrameLayout(context) {
@@ -85,6 +86,10 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
     private val current get() = stack.lastOrNull()
     private var started = false
 
+    /** The activity is gone. Nothing may be shown any more, a dialog would crash the app. */
+    var gone = false
+        private set
+
     private val ticker = object : Runnable {
         override fun run() {
             current?.onTick()
@@ -96,7 +101,7 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
 
     private val onStatus: () -> Unit = {
         current?.onStatusChanged()
-        if (!lorecue.hasAccount && current?.setup != true) reset(SignInScreen(this))
+        askForAccount()
         showNotice()
     }
     private val onEvent: (SyncEvent) -> Unit = {
@@ -107,6 +112,11 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
     private val onBackup: () -> Unit = {
         showNotice()
         current?.onStatusChanged()
+    }
+
+    /** Nobody is signed in, or somebody else than the one whose data is here. The sign-in page asks how to go on. */
+    fun askForAccount() {
+        if ((!lorecue.hasAccount || !lorecue.sameAccount) && current?.setup != true) reset(SignInScreen(this))
     }
 
     init {
@@ -127,7 +137,8 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
         }
         player.onError = { toast(it) }
         when {
-            !lorecue.hasAccount -> reset(SignInScreen(this))
+            // Also when the app was ended in the middle of switching accounts
+            !lorecue.hasAccount || !lorecue.sameAccount -> reset(SignInScreen(this))
             !lorecue.prefs.setupDone && !lorecue.hasLore -> reset(LoreServerScreen(this, first = true))
             else -> {
                 stack += LibraryScreen(this)
@@ -148,6 +159,7 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
         lorecue.downloads.addListener(onDownload)
         lorecue.backup.listeners += onBackup
         player.connect()
+        askForAccount()
         lorecue.sync.request(SyncReason.OPENED)
         current?.onShow()
         showNotice()
@@ -166,6 +178,15 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
         lorecue.downloads.removeListener(onDownload)
         lorecue.backup.listeners -= onBackup
         player.release()
+    }
+
+    /** The view is not used any more. Turning the phone makes a new one that starts from [routes]. */
+    fun onDestroy() {
+        if (gone) return
+        onStop()
+        gone = true
+        stack.forEach { it.onClose() }
+        stack.clear()
     }
 
     /** The back key. false if the first page is already open. */
@@ -257,28 +278,39 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun toast(@StringRes id: Int) = toast(context.getString(id))
 
-    /** Runs [work] in the background and hands the result to the main thread. */
+    /** Runs [work] in the background and hands the result to the main thread, unless the activity is gone by then. */
     fun <T> background(work: () -> T, done: (T) -> Unit) = lorecue.io.execute {
         val result = work()
-        post { done(result) }
+        lorecue.main.post { if (!gone) done(result) }
     }
 
     /**
      * Sets the position of a book by hand (chapter, history, undo). If the book is loaded the player jumps, otherwise
      * only the stored position changes. Either way it counts as a change on this phone and goes to the server with the
-     * next sync.
+     * next sync. false if it could not be stored, the user knows about it then.
      */
-    fun moveTo(itemId: String, time: Double, note: Note) {
+    fun moveTo(itemId: String, time: Double, note: Note): Boolean {
         val s = player.service
         if (s != null && s.book?.id == itemId) {
             s.seekBook(time, note)
+            if (lorecue.recorder.unwritten == itemId) {
+                // The player is there and tries to store it again, but until that worked nothing is sure
+                toast(R.string.play_not_saved)
+                return false
+            }
         } else {
             val from = lorecue.db.progress(itemId)?.time ?: 0.0
             val duration = lorecue.db.book(itemId)?.duration ?: 0.0
-            lorecue.recorder.onSeek(itemId, from, time.coerceAtLeast(0.0), duration, note)
+            try {
+                lorecue.recorder.onSeek(itemId, from, time.coerceAtLeast(0.0), duration, note, loaded = false)
+            } catch (_: SQLiteException) {
+                toast(R.string.play_not_saved)
+                return false
+            }
         }
         lorecue.sync.request(SyncReason.SEEK)
         postDataChanged()
+        return true
     }
 
     // ---- Notices ----
@@ -290,6 +322,7 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
         when {
             current?.setup == true || !lorecue.hasAccount -> banner.visibility = GONE
             e != null -> showSyncNotice(e)
+            lorecue.api.moved -> notice("", context.getString(R.string.notice_moved), R.string.sign_in to { open(SignInScreen(this, again = true)) })
             !lorecue.api.loggedIn -> notice("", context.getString(R.string.notice_signed_out), R.string.sign_in to { open(SignInScreen(this, again = true)) })
             saved != null && current !is ReaderScreen -> notice(
                 context.getString(R.string.backup_found),

@@ -46,14 +46,18 @@
     <string name="sign_in_incomplete">Fill in the address, user name and password.</string>
     <string name="sign_in_running">Signing in</string>
     <string name="sign_in_confirm_plain">This server only offers http. Tap Sign in again to use it.</string>
+    <string name="sign_in_confirm_host">This address leads to another one, %1$s. Tap Sign in again if that is your server.</string>
     <string name="sign_in_wrong">Wrong user name or password.</string>
     <string name="sign_in_too_often">Too many attempts. Wait a few minutes and try again.</string>
     <string name="sign_in_old_server">This Audiobookshelf version is too old. Lorecue needs version 2.26 or newer.</string>
+    <string name="sign_in_no_space">There is not enough free space on this phone to keep you signed in.</string>
     <string name="sign_in_refused">The server did not accept the sign in.</string>
     <string name="other_account_title">Switch to another account?</string>
-    <string name="other_account_text">Some listening positions of the previous account have not reached the server yet. They are deleted if you go on.</string>
+    <string name="other_account_text">If you go on, everything of the previous account is deleted from this phone.</string>
     <string name="other_account_go">Switch</string>
-    <string name="other_account_cancelled">You are still signed out. Sign in with the previous account to send its positions.</string>
+    <string name="other_account_cancelled">You are signed out. Sign in with the previous account to send its positions.</string>
+    <string name="other_account_running">Switching accounts</string>
+    <string name="other_account_failed">The data of the previous account could not be deleted completely. Check the free space on this phone and try again.</string>
 
     <!-- Lorecue server -->
     <string name="lorecue_server_name">a Lorecue server</string>
@@ -75,6 +79,7 @@
     <string name="lore_server_token">This server receives your Audiobookshelf access token. Only enter one that you run yourself.</string>
     <string name="lore_server_checking">Checking the server</string>
     <string name="lore_server_confirm_plain">This server only offers http. Tap Add server again to use it.</string>
+    <string name="lore_server_confirm_host">This address leads to another one, %1$s. Tap Add server again if that is your server.</string>
     <string name="lore_server_guide">How to set one up</string>
     <string name="lore_server_added">Lorecue server added</string>
     <string name="lore_server_set_up">Set up a Lorecue server</string>
@@ -82,7 +87,7 @@
     <string name="lore_server_cannot_ask">Text and book knowledge. Questions need an AI key on the server.</string>
     <string name="lore_server_remove">Remove the Lorecue server</string>
     <string name="lore_server_remove_title">Remove the Lorecue server?</string>
-    <string name="lore_server_remove_text">Texts that are already on this phone stay readable. Bookmarks and reading positions are no longer backed up.</string>
+    <string name="lore_server_remove_text">The texts are deleted from this phone. Your bookmarks, reading positions and questions stay, but are no longer backed up.</string>
 
     <!-- Library -->
     <string name="library">Library</string>
@@ -175,6 +180,11 @@
     <string name="download_progress">%1$d%%</string>
     <string name="download_no_space">There is not enough free space on this phone.</string>
     <string name="download_sign_in">Sign in again to download this book.</string>
+    <string name="download_refused">The server does not hand out this book (status %1$d).</string>
+    <string name="download_waiting">The server has a problem right now (status %1$d). The app keeps trying by itself.</string>
+    <string name="download_failed">The download could not be finished. The answer of the server was not readable.</string>
+    <string name="download_missing">An audio file of this book is missing on the server. What is downloaded already is kept. Try again later, or scan the library in Audiobookshelf again.</string>
+    <string name="download_mismatch">The audio files on the server do not match its own details. Scan the library in Audiobookshelf again, then download the book once more.</string>
     <string name="download_cancel_title">Stop the download?</string>
     <string name="download_remove_title">Remove the download?</string>
     <string name="download_remove_text">The files are deleted from this phone. The book stays on your server and your position is kept.</string>
@@ -319,6 +329,7 @@
     <string name="play_unreachable">The server cannot be reached. Downloaded books still play.</string>
     <string name="play_stopped">Playback stopped (%1$s).</string>
     <string name="play_not_saved">Your position could not be saved on this phone. Check the free space.</string>
+    <string name="play_starting">Starting the audiobook</string>
     <string name="play_load_failed">The book could not be loaded. Check the connection and try again.</string>
     <string name="play_first_time">The first time, this book needs a connection to your server.</string>
     <plurals name="minutes">
@@ -488,6 +499,7 @@
     <string name="ask_waiting">Looking for an answer</string>
     <string name="ask_again">Ask again</string>
     <string name="asked_in">Asked in %1$s</string>
+    <string name="ask_unsaved">There is not enough free space on this phone to keep the last answers. They are gone once the app is closed.</string>
     <string name="ask_failed">There was no usable answer. Try again.</string>
     <string name="ask_offline">Your Lorecue server cannot be reached.</string>
     <string name="ask_sign_in">You are signed out. Sign in and ask again.</string>
@@ -507,6 +519,7 @@
     <string name="sync_login">Signed out, positions stay on this phone</string>
     <string name="sync_question">One book is waiting for your answer about its position</string>
     <string name="sync_partial">Some positions could not be synced</string>
+    <string name="notice_moved">Your server has moved to another address. Sign in again so that the app can reach it. Your positions stay on this phone until then.</string>
     <string name="notice_signed_out">You are signed out. Your positions stay on this phone until you sign in again.</string>
     <string name="notice_adopted">Continued at %1$s from another device. You were at %2$s here.</string>
     <string name="notice_conflict">This phone is at %1$s, the server is at %2$s. Both moved on since they last matched. Where do you want to go on?</string>
@@ -532,6 +545,7 @@
     <string name="backup_answer_first">First decide in the library what to do with the backup that was found.</string>
     <string name="backup_offline">Your Lorecue server cannot be reached.</string>
     <string name="backup_too_large">The backup is too large for the server.</string>
+    <string name="backup_other_account">This phone still holds the data of another account. Sign in again first.</string>
     <string name="backup_failed">The backup could not be saved.</string>
     <plurals name="backup_positions">
         <item quantity="one">%1$d reading position</item>
@@ -567,6 +581,9 @@
     <string name="sign_out">Sign out</string>
     <string name="sign_out_title">Sign out?</string>
     <string name="sign_out_text">This removes downloads, texts, positions, bookmarks and questions from this phone. Your server keeps the books and the listening positions.</string>
+    <string name="sign_out_running">Sending your positions first</string>
+    <string name="signing_out">Signing out</string>
+    <string name="sign_out_failed">Signing out did not finish. Check the free space on this phone and try again.</string>
     <string name="sign_out_reading">Your reading positions, bookmarks and questions are not backed up and will be lost.</string>
     <plurals name="sign_out_pending">
         <item quantity="one">%1$d listening position has not reached the server yet and will be lost.</item>
@@ -610,5 +627,6 @@
 
     <!-- Notifications -->
     <string name="channel_downloads">Downloads</string>
+    <string name="channel_start">Playback start</string>
     <string name="channel_notices">Sync messages</string>
 </resources>

@@ -216,8 +216,10 @@ class CarServiceTest {
         val intent = android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON)
         assertTrue("neither signed in nor downloaded", !receiver.shouldStartForegroundService(context, intent))
         listOf("a-one" to 0, "b-one" to 1).forEach { (ino, i) ->
-            lorecue.db.saveFile(io.github.gittezla.lorecue.data.FileRow("one", ino, i, 1000, 1000, true, "/x/$ino"))
+            lorecue.db.saveFile(io.github.gittezla.lorecue.data.FileRow("one", ino, i, 1000, 1000, true, java.io.File(context.filesDir, ino).path))
         }
+        assertTrue("noted, but the files are gone", !receiver.shouldStartForegroundService(context, intent))
+        listOf("a-one", "b-one").forEach { java.io.File(context.filesDir, it).writeBytes(ByteArray(1000)) }
         assertTrue(receiver.shouldStartForegroundService(context, intent))
         lorecue.prefs.lastBookId = ""
         assertTrue(!receiver.shouldStartForegroundService(context, intent))
@@ -380,5 +382,95 @@ class CarServiceTest {
         val s = service.get()
         settle { s.book?.id == "one" && s.loaded }
         assertEquals(1500.0, s.position(), 0.5)
+    }
+
+    /** The last positions did not fit into the storage. The old one in the database must not move the player back. */
+    @Test
+    fun aFullStorageDoesNotTakeThePlaceBack() {
+        val s = loaded()
+        lorecue.db.commitSynced("one", lorecue.db.progress("one")!!.version, io.github.gittezla.lorecue.core.ServerProgress(1500.0, 6000.0, 1, false))
+        io.github.gittezla.lorecue.core.Recorder::class.java.getDeclaredField("unwritten").apply { isAccessible = true }.set(lorecue.recorder, "one")
+        // As if it had played up to 1700 s without being able to store that
+        field("silentTarget").set(s, 1700.0)
+        (field("exo").get(s) as androidx.media3.exoplayer.ExoPlayer).seekTo(0, 1_700_000)
+        settle { s.position() > 1690 }
+        assertEquals(1500.0, lorecue.db.progress("one")!!.time, 0.5)
+        play(s)
+        assertEquals(1700.0, s.position(), 1.0)
+    }
+
+    /** While the data of the account is being deleted nothing starts, not even with the button on the headphones. */
+    @Test
+    fun nothingPlaysWhileSigningOut() {
+        val s = loaded()
+        lorecue.leaving = true
+        browser.play()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
+        assertTrue(!s.wantsToPlay)
+        s.unload()
+        browser.setMediaItem(MediaItem.Builder().setMediaId("one").build())
+        browser.play()
+        repeat(10) {
+            Thread.sleep(50)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(null, s.book)
+        lorecue.leaving = false
+    }
+
+    /** The play button starts the service in the foreground. If nothing plays after all, a notification still comes in time. */
+    @Test
+    fun aMediaButtonAlwaysShowsANotificationInTime() {
+        lorecue.prefs.lastBookId = ""
+        val s = service.get()
+        s.onStartCommand(android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON), 0, 1)
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        assertEquals(null, nm.getNotificationChannel("start"))
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(3600))
+        // Shown, and taken away again at once because nothing plays
+        assertNotNull(nm.getNotificationChannel("start"))
+        assertTrue(shadowOf(s).isForegroundStopped && shadowOf(s).isStoppedBySelf)
+    }
+
+    /** Somebody presses play again and again. The time Android gives still runs from the first press. */
+    @Test
+    fun pressingAgainDoesNotPutTheNotificationOff() {
+        lorecue.prefs.lastBookId = ""
+        val s = service.get()
+        repeat(3) {
+            s.onStartCommand(android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON), 0, 1)
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1300))
+        }
+        assertNotNull(context.getSystemService(android.app.NotificationManager::class.java).getNotificationChannel("start"))
+    }
+
+    /** Skipping in the notification of a paused book uses the same command. It must not close the player. */
+    @Test
+    fun skippingWhilePausedKeepsThePlayer() {
+        val s = loaded()
+        fun press(key: Int) = s.onStartCommand(
+            android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON).putExtra(android.content.Intent.EXTRA_KEY_EVENT, android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key)), 0, 1,
+        )
+        press(android.view.KeyEvent.KEYCODE_MEDIA_REWIND)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(8))
+        assertTrue(!shadowOf(s).isStoppedBySelf)
+        assertEquals("one", s.book?.id)
+    }
+
+    /** The position of the loaded book could not be stored. Nothing says that it was. */
+    @Test
+    fun aMoveThatWasNotStoredIsNoSuccess(): Unit = ScreenRig(signedIn = false).use { rig ->
+        val s = loaded()
+        PlayerLink::class.java.getDeclaredField("controller").apply { isAccessible = true }.set(rig.shell.player, browser)
+        // The rig starts the app anew, but shell and service have to share one recorder here
+        io.github.gittezla.lorecue.ui.Shell::class.java.getDeclaredField("lorecue").apply { isAccessible = true }.set(rig.shell, lorecue)
+        val db = lorecue.db.writableDatabase
+        for (what in listOf("INSERT", "UPDATE")) db.execSQL("CREATE TRIGGER full_$what BEFORE $what ON progress BEGIN SELECT RAISE(ABORT, 'full'); END")
+        assertTrue(!rig.shell.moveTo("one", 2500.0, Note.SEEK))
+        assertEquals(1500.0, lorecue.db.progress("one")!!.time, 0.5)
+        for (what in listOf("INSERT", "UPDATE")) db.execSQL("DROP TRIGGER full_$what")
+        assertTrue(rig.shell.moveTo("one", 2600.0, Note.SEEK))
+        assertEquals(2600.0, lorecue.db.progress("one")!!.time, 0.5)
+        assertEquals("one", s.book?.id)
     }
 }

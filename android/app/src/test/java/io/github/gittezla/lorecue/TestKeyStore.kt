@@ -20,6 +20,9 @@ import javax.crypto.spec.SecretKeySpec
 object TestKeyStore {
     private val keys = HashMap<String, SecretKey>()
 
+    /** The keys are still there but cannot be used any more, as it happens after some system updates. */
+    fun spoil() = keys.keys.toList().forEach { keys[it] = SecretKeySpec(ByteArray(5), "AES") }
+
     fun install() {
         // Tests for several Android versions run in the same process, each with its own copy of these classes
         Security.removeProvider("AndroidKeyStore")

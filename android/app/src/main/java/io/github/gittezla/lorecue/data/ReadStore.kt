@@ -12,6 +12,8 @@ import io.github.gittezla.lorecue.core.AuthException
 import io.github.gittezla.lorecue.core.Backup
 import io.github.gittezla.lorecue.core.BackupBook
 import io.github.gittezla.lorecue.core.BackupRules
+import io.github.gittezla.lorecue.core.ChatTurn
+import io.github.gittezla.lorecue.core.Ids
 import io.github.gittezla.lorecue.core.LocalProgress
 import io.github.gittezla.lorecue.core.Lore
 import io.github.gittezla.lorecue.core.LoreChapter
@@ -36,15 +38,17 @@ import io.github.gittezla.lorecue.core.TextMove
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlin.math.roundToInt
 
 /** Reads the answers of the Lorecue server, see docs/api.md. */
 object ReadJson {
-    /** The list of texts. Entries with a key that is no valid file name are left out. */
-    fun entries(body: String): List<ReadEntry> = JSONObject(body).optJSONArray("books").objects().map { o ->
+    /** The list of texts. An answer without one is an error. Entries with a key that is no valid file name are left out. */
+    fun entries(body: String): List<ReadEntry> = JSONObject(body).getJSONArray("books").objects().filter { Ids.ok(it.optString("key")) }.map { o ->
         ReadEntry(
             key = o.getString("key"),
             itemId = o.text("itemId"),
@@ -67,7 +71,7 @@ object ReadJson {
                     ?.let { Summaries(it, r.optInt("done").coerceAtLeast(0), r.optInt("chapters").coerceAtLeast(0), r.text("message"), r.text("job")) }
             },
         )
-    }.filter { BackupJson.KEY.matches(it.key) }
+    }
 
     fun features(body: String): ServerFeatures = JSONObject(body).optJSONObject("features").let { o ->
         ServerFeatures(o?.optBoolean("ask") == true, SummaryAccess.entries.firstOrNull { it.name.equals(o?.text("summaries"), ignoreCase = true) } ?: SummaryAccess.NONE)
@@ -243,9 +247,24 @@ class ReadStore(
     @Volatile
     private var memory: ReadBook? = null
 
-    /** The text open in the reader. It is not replaced, its sentences would suddenly count differently otherwise. */
+    /**
+     * The texts open in a reader, by reader. They are not replaced, their sentences would suddenly count differently
+     * otherwise. Below a book there can be other readers, also with the same text.
+     */
+    private val holders = ConcurrentHashMap<Any, String>()
+
+    private fun isOpen(key: String) = holders.containsValue(key)
+
+    /** Keeps reading, changing and writing a position or a bookmark together. Only ever held for a moment, the reader waits for it. */
+    private val places = Any()
+
+    /**
+     * Goes up whenever the user signs out or changes the server. What was asked for before that belongs to the old
+     * account and is not stored any more.
+     */
     @Volatile
-    private var openKey: String? = null
+    var generation = 0
+        private set
     private var listLoadedAt = 0L
 
     /** A new version waiting for the reader to close: key, version and text. */
@@ -267,12 +286,19 @@ class ReadStore(
     /** Fetches the list if it is older than [maxAgeMs]. Blocks; without a connection the old list stays. */
     fun refreshList(maxAgeMs: Long = 0): Boolean {
         if (System.currentTimeMillis() - listLoadedAt < maxAgeMs) return false
+        val asked = generation
         return runCatching {
             val body = listSource()
-            entries = ReadJson.entries(body).associateBy { it.key }
-            replace(listFile) { it.writeText(body) }
-            listLoadedAt = System.currentTimeMillis()
-            onFeatures(ReadJson.features(body))
+            val new = ReadJson.entries(body).associateBy { it.key }
+            val features = ReadJson.features(body)
+            synchronized(texts) {
+                if (asked != generation) return false
+                // With a full storage the new list still counts until the app is closed, and is fetched again soon
+                val kept = runCatching { replace(listFile) { it.writeText(body) } }.isSuccess
+                entries = new
+                if (kept) listLoadedAt = System.currentTimeMillis()
+                onFeatures(features)
+            }
             true
         }.getOrDefault(false)
     }
@@ -286,6 +312,8 @@ class ReadStore(
         val tmp = File(dir, "${file.name}.${System.nanoTime()}.tmp")
         try {
             write(tmp)
+            // The old file only goes once the content of the new one has really reached the storage
+            FileOutputStream(tmp, true).use { it.fd.sync() }
             java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         } finally {
             tmp.delete()
@@ -299,12 +327,23 @@ class ReadStore(
 
     /**
      * The text of a book. Blocks. If the stored one is current it comes from the phone, otherwise it is fetched. If
-     * that fails, an older stored text still counts. null if there is none.
+     * that fails, an older stored text still counts. A damaged one is fetched again. null if there is none.
      */
     fun load(key: String): ReadBook? {
         memory?.takeIf { it.key == key && current(key) }?.let { return it }
-        if (!cached(key) || !current(key)) runCatching { save(key, fetchBook(key, entries[key]?.version.orEmpty()), entries[key]?.version.orEmpty()) }
+        if (!cached(key) || !current(key)) runCatching { fetch(key) }
+        loadLocal(key)?.let { return it }
+        if (!cached(key)) return null
+        // The file is damaged. Without its version it counts as out of date and is fetched again, now or later
+        versionFile(key).delete()
+        runCatching { fetch(key) }
         return loadLocal(key)
+    }
+
+    private fun fetch(key: String) {
+        val asked = generation
+        val version = entries[key]?.version.orEmpty()
+        save(key, fetchBook(key, version), version, asked)
     }
 
     /** The text from the server, or the one already fetched that waited for the reader to close. */
@@ -317,12 +356,12 @@ class ReadStore(
      */
     fun renew(key: String): Renewal {
         if (!refreshList() || key !in entries || (cached(key) && current(key))) return Renewal.LATER
-        if (openKey != key) {
+        if (!isOpen(key)) {
             prefetch(key)
             if (cached(key) && current(key)) return Renewal.READY
         }
         // The book may have been opened while fetching
-        if (openKey != key) return Renewal.LATER
+        if (!isOpen(key)) return Renewal.LATER
         val version = entries[key]?.version.orEmpty()
         runCatching { waiting = Triple(key, version, fetchBook(key, version)) }
         return Renewal.REOPEN
@@ -330,22 +369,24 @@ class ReadStore(
 
     /**
      * Like [load], for the reader: this version stays on the phone until [close]. If there is a text already, opening
-     * waits for a newer one for [patienceMs] at most.
+     * waits for a newer one for [patienceMs] at most. [holder] is the reader that opens it.
      */
-    fun open(key: String, patienceMs: Long = PATIENCE_MS): ReadBook? {
-        close(key)
-        if (cached(key) && !current(key)) {
-            val version = entries[key]?.version.orEmpty()
-            Thread({ runCatching { save(key, fetchBook(key, version), version) } }, "lorecue-text").apply { start() }.join(patienceMs)
+    fun open(key: String, patienceMs: Long = PATIENCE_MS, holder: Any = this): ReadBook? {
+        close(holder)
+        val old = cached(key) && !current(key)
+        if (old) {
+            Thread({ runCatching { fetch(key) } }, "lorecue-text").apply { start() }.join(patienceMs)
         } else {
             load(key)
         }
-        return synchronized(texts) { loadLocal(key)?.also { openKey = key } }
+        fun take() = synchronized(texts) { loadLocal(key)?.also { holders[holder] = key } }
+        // If the old version is damaged, [load] fetches it anew. Without an old one that has just been tried
+        return take() ?: if (old) load(key)?.let { take() } else null
     }
 
-    /** The reader with this text is closed: a new version may replace it again. */
-    fun close(key: String) {
-        if (openKey == key) openKey = null
+    /** This reader is closed: a new version may replace its text again. */
+    fun close(holder: Any = this) {
+        holders.remove(holder)
     }
 
     /** The text as it is on the phone, without asking the server. Blocks; null if it is missing. */
@@ -362,9 +403,10 @@ class ReadStore(
      * if there is no point in asking for more right now, because the server does not answer or nobody is signed in.
      */
     fun prefetch(key: String): Boolean {
+        val asked = generation
         val e = entries[key] ?: return true
         if (!cached(key) || !current(key)) {
-            if (!attempt { fetchBook(key, e.version).let { json -> ifListed(key) { save(key, json, e.version) } } }) return false
+            if (!attempt { fetchBook(key, e.version).let { json -> ifListed(key) { save(key, json, e.version, asked) } } }) return false
         }
         if (cached(key) && current(key)) for (i in 0 until e.images) {
             if (!attempt { fetchImage(key, i) }) return false
@@ -413,13 +455,17 @@ class ReadStore(
         val wanted = entries[key]?.knowledge.orEmpty()
         // New knowledge does not fit an old text, its chapters end at other sentences
         if (wanted.isEmpty() || loreCurrent(key) || !current(key)) return true
-        return attempt { loreSource(key).let { json -> ifListed(key) { saveLore(key, json, wanted) } } }
+        val asked = generation
+        return attempt { loreSource(key).let { json -> ifListed(key) { saveLore(key, json, wanted, asked) } } }
     }
 
-    internal fun saveLore(key: String, json: ByteArray, version: String) {
+    internal fun saveLore(key: String, json: ByteArray, version: String, asked: Int = generation) {
         ReadJson.knowledge(json.toString(Charsets.UTF_8), 0)
-        replace(loreFile(key)) { tmp -> GZIPOutputStream(tmp.outputStream()).use { it.write(json) } }
-        loreVersionFile(key).writeText(version)
+        synchronized(texts) {
+            if (asked != generation) return
+            replace(loreFile(key)) { tmp -> GZIPOutputStream(tmp.outputStream()).use { it.write(json) } }
+            replace(loreVersionFile(key)) { it.writeText(version) }
+        }
     }
 
     /**
@@ -466,9 +512,13 @@ class ReadStore(
     private fun fetchImage(key: String, index: Int): File? {
         val file = imageFile(key, index)
         if (file.length() > 0) return file
+        val asked = generation
         val bytes = imageSource(key, index)
         if (bytes.isEmpty()) return null
-        replace(file) { it.writeBytes(bytes) }
+        synchronized(texts) {
+            if (asked != generation) return null
+            replace(file) { it.writeBytes(bytes) }
+        }
         return file
     }
 
@@ -490,8 +540,8 @@ class ReadStore(
     fun version(key: String): String = runCatching { versionFile(key).readText() }.getOrDefault("")
 
     /** Stores a text and converts the user's own data to it. While the text is open, the old version stays. */
-    internal fun save(key: String, json: ByteArray, version: String) = synchronized(texts) {
-        if (openKey == key && cached(key)) return@synchronized
+    internal fun save(key: String, json: ByteArray, version: String, asked: Int = generation) = synchronized(texts) {
+        if (asked != generation || (isOpen(key) && cached(key))) return@synchronized
         val new = ReadJson.book(json.toString(Charsets.UTF_8))
         val changed = version(key) != version
         val mine = own(key)
@@ -505,14 +555,14 @@ class ReadStore(
         }
         // The images of the old version do not belong to a new one
         if (changed) dir.listFiles { f -> f.name.startsWith("$key.image") }?.forEach { it.delete() }
-        versionFile(key).writeText(version)
+        replace(versionFile(key)) { it.writeText(version) }
         if (waiting?.first == key) waiting = null
         if (memory?.key == key) memory = null
     }
 
     /** Deletes the text of a book from the phone. Reading position, bookmarks and questions stay. */
     fun drop(key: String) = synchronized(texts) {
-        if (openKey == key) return@synchronized
+        if (isOpen(key)) return@synchronized
         if (memory?.key == key) memory = null
         dir.listFiles { f -> f.name.startsWith("$key.") && !f.name.endsWith(CHAT_FILE) }?.forEach { it.delete() }
     }
@@ -523,8 +573,9 @@ class ReadStore(
 
     fun position(key: String): ReadMark? = sp.getString("pos.$key", null)?.let { mark(JSONObject(it)) }
 
-    fun setPosition(key: String, sentence: Int, time: Double = -1.0, at: Long = System.currentTimeMillis()) =
+    fun setPosition(key: String, sentence: Int, time: Double = -1.0, at: Long = System.currentTimeMillis()) = synchronized(places) {
         sp.edit { putString("pos.$key", json(ReadMark(sentence, at, time, wordsAt(key, sentence))).toString()) }
+    }
 
     /** The wording from a sentence on if the text is in memory; otherwise [save] takes it from the old file. */
     private fun wordsAt(key: String, sentence: Int): String = memory?.takeIf { it.key == key }?.let { TextMove.words(it, sentence) }.orEmpty()
@@ -548,12 +599,12 @@ class ReadStore(
     }
 
     /** Sets or removes a bookmark at a sentence. Returns true if it is set now. */
-    fun toggleBookmark(key: String, sentence: Int): Boolean {
+    fun toggleBookmark(key: String, sentence: Int): Boolean = synchronized(places) {
         val old = bookmarks(key)
         val set = old.none { it.sentence == sentence }
         val now = if (set) old + ReadMark(sentence, System.currentTimeMillis(), words = wordsAt(key, sentence)) else old.filter { it.sentence != sentence }
         sp.edit { putString("marks.$key", JSONArray().apply { now.forEach { put(json(it)) } }.toString()) }
-        return set
+        set
     }
 
     // ---- Questions about the book ----
@@ -567,14 +618,26 @@ class ReadStore(
         if (body.isEmpty()) chatFile(key).delete() else replace(chatFile(key)) { it.writeText(body) }
     }
 
+    /**
+     * Adds an answer to the conversation and keeps the last [kept]. false if somebody signed out or changed the server
+     * since [asked] ([generation]).
+     */
+    internal fun appendTurn(key: String, turn: ChatTurn, kept: Int, asked: Int): Boolean = synchronized(texts) {
+        if (asked != generation) return false
+        setChat(key, BookChat.format((BookChat.parse(chat(key)) + turn).takeLast(kept)))
+        true
+    }
+
+    internal fun clearChat(key: String) = synchronized(texts) { setChat(key, "") }
+
     // ---- "Where was I?" ----
 
-    /** When the offer "Where was I?" for this text was last dismissed, 0 = never. */
     /** The user wants to see the knowledge about the whole book, not only up to the position. Off for every book until it is chosen. */
     fun showsAll(key: String): Boolean = sp.getBoolean("all.$key", false)
 
     fun showAll(key: String, on: Boolean) = sp.edit { if (on) putBoolean("all.$key", true) else remove("all.$key") }
 
+    /** When the offer "Where was I?" for this text was last dismissed, 0 = never. */
     fun recapClosedAt(key: String): Long = sp.getLong("recap.$key", 0)
 
     fun closeRecap(key: String, at: Long = System.currentTimeMillis()) = sp.edit { putLong("recap.$key", at) }
@@ -602,13 +665,16 @@ class ReadStore(
 
     /** Adds what a backup has more of. Nothing is deleted, and only an older reading position is replaced. */
     fun restore(backup: Backup) {
-        val here = backup()
-        // The backup may come from another version of the text. If the text is not here yet, [save] converts it later
-        val saved = Backup(backup.books.mapValues { (key, book) -> read(key)?.let { TextMove.moved(null, it, book) } ?: book })
-        for ((key, book) in BackupRules.merge(here, saved).books) {
-            val mine = here.books[key]
-            writePlaces(key, BackupBook(book.position?.takeIf { it != mine?.position }, book.marks.takeIf { it.size > (mine?.marks?.size ?: 0) }.orEmpty()))
-            if (book.turns.size > (mine?.turns?.size ?: 0)) setChat(key, BookChat.format(book.turns))
+        for ((key, book) in backup.books) synchronized(texts) {
+            // The backup may come from another version of the text. If the text is not here yet, [save] converts it later
+            val saved = read(key)?.let { TextMove.moved(null, it, book) } ?: book
+            // Only now look at what is here. Somebody may be reading or asking while this runs
+            synchronized(places) {
+                val mine = own(key)
+                val both = BackupRules.merge(mine, saved)
+                writePlaces(key, BackupBook(both.position?.takeIf { it != mine.position }, both.marks.takeIf { it.size > mine.marks.size }.orEmpty()))
+                if (both.turns.size > mine.turns.size) setChat(key, BookChat.format(both.turns))
+            }
         }
     }
 
@@ -627,12 +693,14 @@ class ReadStore(
     fun clear() = synchronized(texts) {
         forget()
         dir.listFiles()?.forEach { it.delete() }
-        sp.edit { sp.all.keys.filter { k -> PERSONAL.any { k.startsWith(it) } }.forEach { remove(it) } }
+        val personal = sp.all.keys.filter { k -> PERSONAL.any { k.startsWith(it) } }
+        sp.change { personal.forEach { remove(it) } }
     }
 
     private fun forget() {
+        generation++
         memory = null
-        openKey = null
+        holders.clear()
         waiting = null
         entries = emptyMap()
         listLoadedAt = 0

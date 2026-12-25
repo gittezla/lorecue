@@ -30,11 +30,19 @@ class MemoryStore : ProgressStore {
     /** The next write fails, as it does when the storage is full. */
     var failNext = false
 
+    /** Every write of a position, a session or the history fails. */
+    var full = false
+
+    private fun room() {
+        if (full) throw IllegalStateException("storage full")
+    }
+
     override fun record(itemId: String, time: Double, duration: Double, at: Long, session: ListenSession?) {
         if (failNext) {
             failNext = false
             throw IllegalStateException("storage full")
         }
+        room()
         val old = rows[itemId] ?: LocalProgress(itemId)
         val length = if (duration > 0) duration else old.duration
         rows[itemId] = old.copy(
@@ -49,6 +57,7 @@ class MemoryStore : ProgressStore {
     }
 
     override fun saveSession(session: ListenSession) {
+        room()
         val sent = sessionRows[session.id]?.sentUpdatedAt ?: 0
         sessionRows[session.id] = session.copy(sentUpdatedAt = sent)
     }
@@ -74,6 +83,7 @@ class MemoryStore : ProgressStore {
     }
 
     override fun commitSynced(itemId: String, expectVersion: Long, server: ServerProgress): Boolean {
+        if (itemId !in rows && expectVersion > 0) return false
         val old = rows[itemId] ?: LocalProgress(itemId)
         val clean = old.version == expectVersion
         rows[itemId] = old.copy(
@@ -88,9 +98,10 @@ class MemoryStore : ProgressStore {
         return clean
     }
 
-    override fun adoptServer(itemId: String, expectVersion: Long, server: ServerProgress): Boolean {
+    override fun adoptServer(itemId: String, expectVersion: Long, server: ServerProgress, noteAt: Long?): Boolean {
         val old = rows[itemId] ?: LocalProgress(itemId)
         if (old.version != expectVersion || old.dirty) return false
+        if (noteAt != null) addHistory(itemId, noteAt, server.time, old.time, Note.FROM_SERVER)
         rows[itemId] = old.copy(
             time = server.time,
             duration = if (server.duration > 0) server.duration else old.duration,
@@ -132,6 +143,7 @@ class MemoryStore : ProgressStore {
     }
 
     override fun addHistory(itemId: String, at: Long, time: Double, fromTime: Double?, note: Note) {
+        room()
         history += HistoryEntry(history.size + 1L, itemId, at, time, fromTime, note)
     }
 }
@@ -151,6 +163,9 @@ class FakeAbs(private val wall: () -> Long) : ServerApi {
 
     /** The connection breaks after this many more calls, -1 for never. */
     var dropAfterCalls = -1
+
+    /** The answer with all positions is empty, although the server still has them. */
+    var emptyList = false
 
     /** The server stores a wrong position, to check that writes are read back. */
     var corruptWrites = false
@@ -173,7 +188,7 @@ class FakeAbs(private val wall: () -> Long) : ServerApi {
 
     override fun allProgress(): Map<String, ServerProgress> {
         call()
-        return HashMap(progress)
+        return if (emptyList) emptyMap() else HashMap(progress)
     }
 
     override fun getProgress(itemId: String): ServerProgress? {

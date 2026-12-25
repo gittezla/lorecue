@@ -106,7 +106,8 @@ internal object Shelf {
     /** All books of the library with their progress. Blocks. */
     fun load(lorecue: Lorecue): List<ShelfBook> {
         val progress = lorecue.db.allProgress().associateBy { it.itemId }
-        val files = lorecue.downloads.downloadedIds()
+        // Only what is complete plays without a connection
+        val files = lorecue.downloads.completeIds()
         return lorecue.db.books(lorecue.prefs.libraryId).map { b ->
             val entry = lorecue.read.entryForItem(b.id)
             val onPhone = b.id in files || (!b.hasAudio && entry != null && lorecue.read.cached(entry.key))

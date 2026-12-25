@@ -43,8 +43,9 @@ interface ProgressStore {
     /**
      * Take over the server's state. Only works if nothing was added since [expectVersion] and nothing is waiting
      * to be sent; otherwise everything stays as it is. Ends a conflict and forgets [sent].
+     * With [noteAt] the position so far goes into the history in the same transaction, so it is never replaced without a trace.
      */
-    fun adoptServer(itemId: String, expectVersion: Long, server: ServerProgress): Boolean
+    fun adoptServer(itemId: String, expectVersion: Long, server: ServerProgress, noteAt: Long? = null): Boolean
 
     /** The open question about a book, null if there is none. */
     fun conflict(itemId: String): Conflict?

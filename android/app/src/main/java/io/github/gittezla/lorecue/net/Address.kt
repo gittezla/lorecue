@@ -22,6 +22,11 @@ object Address {
 
     fun encrypted(address: String): Boolean = address.startsWith("https://", ignoreCase = true)
 
+    /** Is [found] on the host that was typed? A redirect can lead anywhere, and nobody should send a password there unasked. */
+    fun sameHost(typed: String, found: String): Boolean = candidates(typed).any { name(it) == name(found) }
+
+    private fun name(address: String) = address.replaceFirst(scheme, "").substringBefore('/').replace(Regex(""":\d+$"""), "").trimEnd('.').lowercase()
+
     /** Host and port for display, without the scheme. */
     fun short(address: String): String = address.replaceFirst(scheme, "").trimEnd('/')
 }

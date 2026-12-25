@@ -99,6 +99,10 @@ internal class LoreServerScreen(host: Shell, private val first: Boolean = false)
             val found = check.address
             when {
                 found == null -> say(ctx.explain(check.problem ?: ServerProblem.FAILED, s(R.string.lorecue_server_name)))
+                !Address.sameHost(address, found) -> {
+                    server.editText?.setText(found)
+                    say(s(R.string.lore_server_confirm_host, Address.short(found)), problem = false)
+                }
                 !Address.encrypted(found) && found != agreed && !address.startsWith("http://", ignoreCase = true) -> {
                     agreed = found
                     server.editText?.setText(found)

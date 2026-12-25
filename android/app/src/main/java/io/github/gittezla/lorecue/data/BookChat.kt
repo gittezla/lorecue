@@ -46,10 +46,20 @@ class BookChat(
     @Volatile
     private var round = 0
 
+    /** Counts the accounts. An answer never goes to the next one. */
+    @Volatile
+    private var owner = 0
+
     /** Called on the main thread with the key of the book when its conversation changed. */
     val listeners = CopyOnWriteArrayList<(String) -> Unit>()
 
-    fun turns(key: String): List<ChatTurn> = parse(store.chat(key))
+    /** Answers the phone had no room for. They stay on screen until the app is closed. */
+    private val unsaved = ConcurrentHashMap<String, List<ChatTurn>>()
+
+    fun turns(key: String): List<ChatTurn> = parse(store.chat(key)) + unsaved[key].orEmpty()
+
+    /** Are there answers that could not be stored? */
+    fun unsaved(key: String): Boolean = !unsaved[key].isNullOrEmpty()
 
     /** The question whose answer the book is waiting for. */
     fun pending(key: String): Asked? = waiting[key]
@@ -68,11 +78,13 @@ class BookChat(
         if (q.isEmpty() || waiting.putIfAbsent(key, Asked(q, until)) != null) return false
         failed.remove(key)
         val asked = round
+        val mine = owner
+        val account = store.generation
         run {
             try {
                 val o = JSONObject(send(key, request(q, until, turns(key).filter { it.until <= until }, store.version(key))))
                 val turn = ChatTurn(q, o.getString("answer"), until, chapter(o), now())
-                if (asked == round && store.entry(key) != null) store.setChat(key, format((turns(key) + turn).takeLast(KEPT)))
+                if (asked == round) keep(key, listOf(turn), account, mine)
             } catch (e: Exception) {
                 // Fetching the text again takes a while, somebody may have signed out by then
                 val why = if (asked == round && e is ApiException && e.code == 409) renewed(q, until, store.renew(key)) else failure(q, until, e)
@@ -84,16 +96,52 @@ class BookChat(
         return true
     }
 
-    fun clear(key: String) {
-        failed.remove(key)
-        store.setChat(key, "")
+    /** Tries again to store the answers that did not fit before. true if none is left. Blocks. */
+    fun flush(): Boolean {
+        val mine = owner
+        val account = store.generation
+        unsaved.keys.toList().forEach { keep(it, emptyList(), account, mine) }
+        return unsaved.isEmpty()
     }
 
-    /** After signing out or changing the account: open questions and failures of the old account are void. */
-    fun reset() {
+    /** Stores answers together with those that did not fit before. They cost money and must not disappear. */
+    @Synchronized
+    private fun keep(key: String, turns: List<ChatTurn>, account: Int, mine: Int) {
+        if (mine != owner) return
+        val left = (unsaved[key].orEmpty() + turns).toMutableList()
+        try {
+            while (left.isNotEmpty()) {
+                if (!store.appendTurn(key, left.first(), KEPT, account)) {
+                    // Asked before somebody signed out or changed the server. What was kept already waits for the next try
+                    left.removeAll(turns)
+                    break
+                }
+                left.removeAt(0)
+            }
+        } catch (_: IOException) {
+            // They stay in memory until there is room
+        }
+        if (left.isEmpty()) unsaved.remove(key) else unsaved[key] = left
+    }
+
+    @Synchronized
+    fun clear(key: String) {
+        failed.remove(key)
+        unsaved.remove(key)
+        store.clearChat(key)
+    }
+
+    /**
+     * After signing out or changing the account: open questions and failures of the old account are void. With another
+     * Lorecue server the account stays, and with it the answers ([keepAnswers]).
+     */
+    @Synchronized
+    fun reset(keepAnswers: Boolean = false) {
         round++
+        if (!keepAnswers) owner++
         waiting.clear()
         failed.clear()
+        if (!keepAnswers) unsaved.clear()
     }
 
     companion object {

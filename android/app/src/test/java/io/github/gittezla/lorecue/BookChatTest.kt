@@ -152,4 +152,64 @@ class BookChatTest {
         assertEquals(listOf("New question?"), chat.turns("k").map { it.question })
         assertEquals("", chat.turns("k").single().chapter)
     }
+
+    /** The storage is full. The answer cost money, so it stays on screen and is stored with the next one. */
+    @Test
+    fun anAnswerIsNotLostWhenTheStorageIsFull() {
+        // A folder in the place of the file makes writing fail, as a full storage does
+        val file = java.io.File(ApplicationProvider.getApplicationContext<android.content.Context>().filesDir, "texts/k.questions.json")
+        java.io.File(file, "x").mkdirs()
+        chat.ask("k", "Who is Poole?", 1)
+        work()
+        assertEquals("The butler.", chat.turns("k").single().answer)
+        assertTrue(chat.unsaved("k"))
+        assertNull(chat.failure("k"))
+        file.deleteRecursively()
+        chat.ask("k", "And Lanyon?", 1)
+        work()
+        assertFalse(chat.unsaved("k"))
+        assertEquals(listOf("Who is Poole?", "And Lanyon?"), BookChat.parse(store.chat("k")).map { it.question })
+    }
+
+    /** The book left the list while the question was running. The answer still belongs to the user. */
+    @Test
+    fun anAnswerIsKeptWhenTheBookLeavesTheList() {
+        chat.ask("k", "Who is Poole?", 1)
+        store.setEntries(emptyList())
+        work()
+        assertEquals("The butler.", BookChat.parse(store.chat("k")).single().answer)
+    }
+
+    /** There is room again. The answers are stored without having to pay for another one, and another server does not end them. */
+    @Test
+    fun keptAnswersAreStoredLater() {
+        val file = java.io.File(ApplicationProvider.getApplicationContext<android.content.Context>().filesDir, "texts/k.questions.json")
+        java.io.File(file, "x").mkdirs()
+        chat.ask("k", "Who is Poole?", 1)
+        work()
+        assertFalse(chat.flush())
+        chat.reset(keepAnswers = true)
+        assertTrue(chat.unsaved("k"))
+        file.deleteRecursively()
+        assertTrue(chat.flush())
+        assertEquals("Who is Poole?", BookChat.parse(store.chat("k")).single().question)
+        assertEquals(1, chat.turns("k").size)
+    }
+
+    /** The Lorecue server changes while a kept answer is being stored. It is refused then, and must not count as stored. */
+    @Test
+    fun aRefusedAnswerIsKept() {
+        val file = java.io.File(ApplicationProvider.getApplicationContext<android.content.Context>().filesDir, "texts/k.questions.json")
+        java.io.File(file, "x").mkdirs()
+        chat.ask("k", "Who is Poole?", 1)
+        work()
+        file.deleteRecursively()
+        val keep = BookChat::class.java.declaredMethods.single { it.name.startsWith("keep") }.apply { isAccessible = true }
+        keep.invoke(chat, "k", emptyList<ChatTurn>(), store.generation - 1, 0)
+        assertTrue(chat.unsaved("k"))
+        // Another account: whatever is still on its way for the old one is dropped
+        chat.reset()
+        keep.invoke(chat, "k", listOf(ChatTurn("Old", "Old", 1, "", 1)), store.generation, 0)
+        assertTrue(chat.turns("k").isEmpty())
+    }
 }

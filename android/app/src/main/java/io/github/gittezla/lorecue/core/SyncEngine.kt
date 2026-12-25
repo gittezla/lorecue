@@ -154,6 +154,8 @@ class SyncEngine(
             // No state left on the server: if only that was deleted, the phone follows. If the whole book is gone, the position stays
             if (!api.hasItem(itemId)) throw ApiException(404, "The book is no longer on the server")
             goneItems -= itemId
+            // Perhaps it was only missing in the list. Nothing goes back to 0 unless the server confirms it for this book
+            api.getProgress(itemId)?.let { return syncItem(itemId, it) }
         }
 
         return when (decision) {
@@ -161,10 +163,9 @@ class SyncEngine(
 
             Decision.ADOPT -> {
                 val target = s0 ?: ServerProgress(0.0, local.duration, 0, false)
-                if (!store.adoptServer(itemId, local.version, target)) return emptyList()
                 val initial = !local.hasBase && local.time == 0.0
+                if (!store.adoptServer(itemId, local.version, target, if (initial) null else wall())) return emptyList()
                 if (!initial) {
-                    store.addHistory(itemId, wall(), target.time, local.time, Note.FROM_SERVER)
                     log("Took over the server position of ${name(itemId)}: ${TimeText.clock(local.time)} to ${TimeText.clock(target.time)}")
                 }
                 val adopted = SyncEvent.Adopted(itemId, local.time, target.time, target.lastUpdate, initial)

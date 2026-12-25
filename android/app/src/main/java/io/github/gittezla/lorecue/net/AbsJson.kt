@@ -3,6 +3,7 @@ package io.github.gittezla.lorecue.net
 import io.github.gittezla.lorecue.core.Book
 import io.github.gittezla.lorecue.core.Days
 import io.github.gittezla.lorecue.core.Chapter
+import io.github.gittezla.lorecue.core.Ids
 import io.github.gittezla.lorecue.core.ListenSession
 import io.github.gittezla.lorecue.core.ServerProgress
 import io.github.gittezla.lorecue.core.Track
@@ -11,7 +12,8 @@ import org.json.JSONObject
 
 data class Library(val id: String, val name: String)
 
-data class Tokens(val access: String, val refresh: String, val userId: String, val username: String)
+/** The sign-in. [server] is the address it belongs to, empty if an older version of the app stored it. */
+data class Tokens(val access: String, val refresh: String, val userId: String, val username: String, val server: String = "")
 
 data class DeviceInfo(val deviceId: String, val manufacturer: String, val model: String, val sdk: Int, val clientVersion: String)
 
@@ -26,13 +28,16 @@ object AbsJson {
         return Tokens(user.getString("accessToken"), refresh, user.getString("id"), user.optString("username"))
     }
 
-    /** Audiobook positions from `GET /api/me`. Podcast episodes are left out. */
+    /**
+     * Audiobook positions from `GET /api/me`. Podcast episodes are left out. An answer without the list is an error. Read
+     * as "no positions" it would set every book back to the beginning. A single entry without a position is left out.
+     */
     fun allProgress(body: String): Map<String, ServerProgress> {
-        val list = JSONObject(body).optJSONArray("mediaProgress") ?: return emptyMap()
+        val list = JSONObject(body).getJSONArray("mediaProgress")
         val out = HashMap<String, ServerProgress>()
         for (o in list.objects()) {
             if (!o.isNull("episodeId") && o.optString("episodeId").isNotEmpty()) continue
-            out[o.getString("libraryItemId")] = progress(o)
+            runCatching { out[o.getString("libraryItemId")] = progress(o) }
         }
         return out
     }
@@ -40,7 +45,7 @@ object AbsJson {
     fun progress(body: String): ServerProgress = progress(JSONObject(body))
 
     private fun progress(o: JSONObject) = ServerProgress(
-        time = o.optDouble("currentTime", 0.0).finiteOr(0.0),
+        time = o.getDouble("currentTime").also { check(it.isFinite()) { "The server names no position" } },
         duration = o.optDouble("duration", 0.0).finiteOr(0.0),
         lastUpdate = o.optLong("lastUpdate", 0),
         finished = o.optBoolean("isFinished", false),
@@ -58,7 +63,7 @@ object AbsJson {
      */
     fun items(body: String): List<Book> =
         JSONObject(body).getJSONArray("results").objects()
-            .filter { it.optString("mediaType") == "book" && !it.optBoolean("isMissing", false) }
+            .filter { it.optString("mediaType") == "book" && !it.optBoolean("isMissing", false) && Ids.ok(it.optString("id")) }
             .map { book(it) }
             .filter { it.hasAudio || it.ebook }
 
@@ -72,11 +77,11 @@ object AbsJson {
             val fileMeta = t.optJSONObject("metadata") ?: JSONObject()
             Track(
                 index = i,
-                ino = t.getString("ino"),
+                ino = Ids.checked(t.getString("ino")),
                 startOffset = t.optDouble("startOffset", 0.0).finiteOr(0.0),
                 duration = t.optDouble("duration", 0.0).finiteOr(0.0),
                 mimeType = t.optString("mimeType"),
-                ext = fileMeta.optString("ext").ifEmpty { ".bin" },
+                ext = Ids.ext(fileMeta.optString("ext")),
                 size = fileMeta.optLong("size", 0),
             )
         }.orEmpty()
@@ -97,7 +102,7 @@ object AbsJson {
             }.orEmpty()
         }
         return Book(
-            id = o.getString("id"),
+            id = Ids.checked(o.getString("id")),
             libraryId = o.optString("libraryId"),
             title = meta.text("title").ifEmpty { "Untitled" },
             author = author,

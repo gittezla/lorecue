@@ -30,6 +30,14 @@ class Recorder(
     /** The session as it last went into the database. */
     private var savedSession: ListenSession? = null
 
+    /**
+     * The book whose position could not be written last time because the storage is full. Until that is made up for only
+     * the player knows the right one. The stored one is old and must not move the player back.
+     */
+    @Volatile
+    var unwritten: String? = null
+        private set
+
     /** Playback starts or resumes. */
     @Synchronized
     fun onPlay(itemId: String, time: Double) {
@@ -67,20 +75,30 @@ class Recorder(
         heardItem = null
     }
 
-    /** Moved by hand: seeking, a chapter, or a position from the history. */
+    /**
+     * Moved by hand: seeking, a chapter, or a position from the history. If writing fails, the next pause makes up for
+     * it. A book that is not in the player ([loaded] is false) has no next pause, so everything stays as it was.
+     */
     @Synchronized
-    fun onSeek(itemId: String, from: Double, to: Double, duration: Double, note: Note = Note.SEEK) {
+    fun onSeek(itemId: String, from: Double, to: Double, duration: Double, note: Note = Note.SEEK, loaded: Boolean = true) {
         val now = wall()
-        if (abs(to - from) >= JUMP_NOTE_S) store.addHistory(itemId, now, to, from, note)
         // A session from yesterday or from before a long pause stays as it is, the server would count it for today otherwise
-        val s = session?.takeIf { it.itemId == itemId && now - it.updatedAt <= SESSION_GAP_MS && sameDay(it, now) }?.copy(time = to, updatedAt = now)
-        if (s != null) session = s
+        val s = session?.takeIf { it.itemId == itemId && now - it.updatedAt <= SESSION_GAP_MS && sameDay(it, now) }?.let { it.copy(time = to, updatedAt = maxOf(now, it.updatedAt)) }
         val before = heardItem
-        // If writing fails, the next pause makes up for it
-        heardItem = itemId
+        if (loaded) {
+            if (s != null) session = s
+            heardItem = itemId
+            unwritten = itemId
+        }
+        // The position first and then the history. If there is only room for one of them, the position counts
         store.record(itemId, to, duration, now, s)
+        if (s != null) {
+            session = s
+            savedSession = s
+        }
+        if (unwritten == itemId) unwritten = null
         heardItem = before
-        if (s != null) savedSession = s
+        if (abs(to - from) >= JUMP_NOTE_S) store.addHistory(itemId, now, to, from, note)
     }
 
     /** Ends the session (another book, player closed). */
@@ -89,15 +107,19 @@ class Recorder(
         val open = session
         session = null
         playingSince = 0
+        // The player gives the book away. From here on the database counts again, even if the last write failed
+        unwritten = null
+        heardItem = null
         open?.let { store.saveSession(it.copy(closed = true)) }
     }
 
     private fun save(itemId: String, time: Double, duration: Double, stillPlaying: Boolean) {
         val now = wall()
+        unwritten = itemId
         var s = session?.takeIf { it.itemId == itemId }
         if (playingSince > 0 && s != null) {
             val added = ((mono() - playingSince) / 1000.0).coerceIn(0.0, MAX_STEP_S)
-            s = s.copy(listened = s.listened + added, updatedAt = withinDay(s, now), time = time)
+            s = s.copy(listened = s.listened + added, updatedAt = if (added > 0.0) later(s, now) else maxOf(withinDay(s, now), s.updatedAt), time = time)
             session = s
             if (added > 0.0) day(s.startedAt).let { unsaved[it] = (unsaved[it] ?: 0.0) + added }
         }
@@ -118,6 +140,7 @@ class Recorder(
         val moved = stored == null || abs(stored.time - time) >= 0.05
         if (moved) store.record(itemId, time, duration, now, s) else if (s != null && s.listened > 0 && s != savedSession) store.saveSession(s)
         savedSession = s
+        unwritten = null
     }
 
     private fun sameDay(s: ListenSession, at: Long) = day(at) == day(s.startedAt)
@@ -135,6 +158,15 @@ class Recorder(
             if (sameDay(s, middle)) inside = middle else after = middle
         }
         return inside
+    }
+
+    /**
+     * Like [withinDay], but always after the last report of the session. If somebody set the clock back, what was heard
+     * since would count as reported already.
+     */
+    private fun later(s: ListenSession, now: Long): Long {
+        val at = withinDay(s, now)
+        return if (at > s.updatedAt) at else if (sameDay(s, s.updatedAt + 1)) s.updatedAt + 1 else s.updatedAt
     }
 
     companion object {

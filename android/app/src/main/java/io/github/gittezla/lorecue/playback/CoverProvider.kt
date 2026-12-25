@@ -7,6 +7,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import io.github.gittezla.lorecue.Lorecue
+import io.github.gittezla.lorecue.core.Ids
 import java.io.FileNotFoundException
 
 /**
@@ -24,7 +25,7 @@ class CoverProvider : ContentProvider() {
     override fun getType(uri: Uri) = "image/jpeg"
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        val id = uri.lastPathSegment?.takeIf { uri.pathSegments.size == 1 && ID.matches(it) }
+        val id = uri.lastPathSegment?.takeIf { uri.pathSegments.size == 1 && Ids.ok(it) }
         if (id == null || mode != "r") throw FileNotFoundException("no cover at $uri")
         val lorecue = Lorecue.get(context ?: throw FileNotFoundException())
         val file = lorecue.covers.file(id)
@@ -44,9 +45,6 @@ class CoverProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
 
     companion object {
-        /** Ids of Audiobookshelf are letters, digits, hyphens and underscores. Anything else is refused. */
-        private val ID = Regex("[A-Za-z0-9_-]{1,80}")
-
         fun uri(context: Context, itemId: String): Uri =
             Uri.Builder().scheme("content").authority("${context.packageName}.cover").appendPath(itemId).build()
     }

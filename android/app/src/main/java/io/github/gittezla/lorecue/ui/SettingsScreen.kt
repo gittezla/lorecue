@@ -4,10 +4,12 @@ import android.text.format.Formatter
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
 import androidx.core.view.isEmpty
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.gittezla.lorecue.MainActivity
+import io.github.gittezla.lorecue.Lorecue
 import io.github.gittezla.lorecue.R
 import io.github.gittezla.lorecue.core.SummaryAccess
 import io.github.gittezla.lorecue.data.ServerBackup
@@ -41,6 +43,7 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
 
     override fun onHide() {
         lorecue.texts.listeners -= onTexts
+        busy(null)
     }
 
     override fun onStatusChanged() = render()
@@ -185,6 +188,7 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
                 ServerBackup.Result.OFFLINE -> R.string.backup_offline
                 ServerBackup.Result.TOO_LARGE -> R.string.backup_too_large
                 ServerBackup.Result.FAILED -> R.string.backup_failed
+                ServerBackup.Result.OTHER_ACCOUNT -> R.string.backup_other_account
             },
         )
         render()
@@ -215,22 +219,54 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
             .show()
     }
 
-    /** Signing out deletes positions, bookmarks and questions, so back them up first and say what would be lost. */
-    private fun signOut() = host.background({ lorecue.secureReading() }) { safe ->
-        val lost = listOfNotNull(
-            lorecue.sync.status.pending.takeIf { it > 0 }?.let { n(R.plurals.sign_out_pending, it) },
-            if (safe) null else s(R.string.sign_out_reading),
-        )
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle(R.string.sign_out_title)
-            .setMessage((listOf(s(R.string.sign_out_text)) + lost).joinToString("\n\n"))
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.sign_out) { _, _ ->
-                // The player still writes its position while unloading, on the main thread and before anything is deleted
-                PlaybackService.instance?.unload()
-                host.background({ lorecue.signOut() }) { host.reset(SignInScreen(host)) }
-            }
-            .show()
+    private var wait: AlertDialog? = null
+
+    /** Says what is going on and keeps everything else from being tapped. null ends it. */
+    private fun busy(text: Int?) {
+        wait?.dismiss()
+        wait = text?.let { MaterialAlertDialogBuilder(ctx).setMessage(it).setCancelable(false).show() }
+    }
+
+    /**
+     * Signing out deletes positions, bookmarks and questions, so send and back them up first and say what would be lost.
+     * The player goes first, so that its last position is among them.
+     */
+    private fun signOut() {
+        if (wait != null) return
+        PlaybackService.instance?.unload()
+        busy(R.string.sign_out_running)
+        host.background({ runCatching { lorecue.secure() }.getOrNull() }) { loss ->
+            busy(null)
+            if (!host.isCurrent(this)) return@background
+            MaterialAlertDialogBuilder(ctx)
+                .setTitle(R.string.sign_out_title)
+                .setMessage((listOf(s(R.string.sign_out_text)) + ctx.lost(loss)).joinToString("\n\n"))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.sign_out) { _, _ -> leave(loss) }
+                .show()
+        }
+    }
+
+    /** [told] is what the user has agreed to lose. */
+    private fun leave(told: Lorecue.Loss?) {
+        // Something may have been started while the question was open. The player writes its position while unloading, on
+        // the main thread and before anything is deleted
+        lorecue.leaving = true
+        PlaybackService.instance?.unload()
+        busy(R.string.signing_out)
+        host.background({
+            val now = runCatching { lorecue.wouldLose() }.getOrNull()
+            if (told != null && now != null && (now.positions > told.positions || now.reading && !told.reading)) {
+                lorecue.leaving = false
+                null
+            } else runCatching { lorecue.signOut() }.isSuccess
+        }) { ok ->
+            busy(null)
+            // Something was heard while the question was open. Send it, and ask again if that does not work
+            if (ok == null) return@background signOut()
+            if (!ok) host.toast(R.string.sign_out_failed)
+            if (ok && host.isCurrent(this)) host.reset(SignInScreen(host)) else render()
+        }
     }
 
     private companion object {

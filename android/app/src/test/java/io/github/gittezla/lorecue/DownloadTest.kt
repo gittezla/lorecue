@@ -10,6 +10,7 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import io.github.gittezla.lorecue.core.Book
 import io.github.gittezla.lorecue.core.Track
+import io.github.gittezla.lorecue.data.FileRow
 import io.github.gittezla.lorecue.data.FileVersion
 import io.github.gittezla.lorecue.data.TokenVault
 import io.github.gittezla.lorecue.download.Downloads
@@ -78,10 +79,22 @@ class DownloadTest {
     @Volatile
     private var slow = false
 
+    /** The size the list of tracks names, if it is not the real one, and an answer other than the file. */
+    @Volatile
+    private var listed = 0L
+
+    @Volatile
+    private var status = 0
+
+    /** What comes in place of the details of the book. */
+    @Volatile
+    private var details: String? = null
+
     private fun file(r: RecordedRequest): MockResponse {
         val range = r.headers["Range"]
         val ifRange = r.headers["If-Range"]
         asked += Asked(range, ifRange, r.headers["Authorization"])
+        if (status != 0) return MockResponse.Builder().code(status).build()
         val now = bytes
         val b = MockResponse.Builder()
         headers.forEach { (name, value) -> b.setHeader(name, value) }
@@ -102,7 +115,7 @@ class DownloadTest {
         "media",
         JSONObject().put("duration", 100.0).put("metadata", JSONObject().put("title", "Dracula").put("authorName", "Bram Stoker")).put(
             "tracks",
-            JSONArray().put(JSONObject().put("ino", "1").put("startOffset", 0).put("duration", 100.0).put("mimeType", "audio/mpeg").put("metadata", JSONObject().put("ext", ".mp3").put("size", bytes.size))),
+            JSONArray().put(JSONObject().put("ino", "1").put("startOffset", 0).put("duration", 100.0).put("mimeType", "audio/mpeg").put("metadata", JSONObject().put("ext", ".mp3").put("size", if (listed > 0) listed else bytes.size))),
         ).put("chapters", JSONArray()),
     )
 
@@ -113,7 +126,7 @@ class DownloadTest {
         web.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
                 "/api/items/a/file/1" -> file(request)
-                "/api/items/a" -> MockResponse.Builder().body(item().toString()).build()
+                "/api/items/a" -> MockResponse.Builder().body(details ?: item().toString()).build()
                 else -> MockResponse.Builder().code(404).build()
             }
         }
@@ -174,15 +187,15 @@ class DownloadTest {
 
     private fun partial(): File = lorecue.downloads.target("a", book.tracks[0])
 
-    /** One attempt that breaks in the middle. */
+    /** One attempt that breaks in the middle. Returns how many bytes surely reached the storage, the file may have more. */
     private fun interrupted(): Long {
         breaks = true
         lorecue.downloads.start(book)
         waitFor("The interruption") { asked.isNotEmpty() && "a" !in lorecue.downloads.running }
         breaks = false
         assertEquals(Downloads.State.PARTIAL, state())
-        val have = partial().length()
-        assertTrue("$have", have in 1 until SIZE.toLong())
+        val have = lorecue.db.files("a").single().done
+        assertTrue("$have", have in 1..partial().length() && partial().length() < SIZE)
         asked.clear()
         return have
     }
@@ -217,11 +230,12 @@ class DownloadTest {
         assertEquals(DATE, asked.single().ifRange)
     }
 
-    /** Everything arrived, but the app was stopped before it could note that. */
+    /** Everything arrived, but the app was stopped before it could note that the file is complete. */
     @Test
     fun aCompleteFileIsRecognised() {
         interrupted()
         partial().writeBytes(bytes)
+        lorecue.db.saveFile(lorecue.db.files("a").single().copy(done = SIZE.toLong()))
         finish()
         assertEquals("bytes=${SIZE - 1}-", asked.single().range)
     }
@@ -355,5 +369,133 @@ class DownloadTest {
     private companion object {
         const val SIZE = 600_000
         const val DATE = "Mon, 01 Jan 2024 10:00:00 GMT"
+    }
+
+    // ---- Every failure ends with a message ----
+
+    private fun problem() = lorecue.downloads.problem("a").orEmpty()
+    private fun idle() = "a" !in lorecue.downloads.running
+
+    /** A row alone does not make a book that plays on the go. */
+    @Test
+    fun aFileThatIsGoneOrCutOffDoesNotCount() {
+        finish()
+        partial().writeBytes(ByteArray(10))
+        assertEquals(Downloads.State.NONE, state())
+        partial().delete()
+        assertEquals(Downloads.State.NONE, state())
+        assertNull(lorecue.downloads.localFile("a", "1"))
+        finish()
+    }
+
+    /** After a crash the file may be longer than what surely reached the storage. Only the noted part counts. */
+    @Test
+    fun resumesWhereTheRowEnds() {
+        partial().parentFile!!.mkdirs()
+        partial().writeBytes(bytes.copyOf(200_000) + ByteArray(50_000))
+        lorecue.db.saveFile(FileRow("a", "1", 0, SIZE.toLong(), 200_000, false, partial().path, FileVersion("\"one\"", "")))
+        finish()
+        assertEquals("bytes=200000-", asked.single().range)
+    }
+
+    /** The server keeps naming a size the file does not have. The app stops and says why instead of going round in circles. */
+    @Test
+    fun aWrongSizeEndsWithAMessage() {
+        listed = SIZE.toLong()
+        bytes = Random(3).nextBytes(SIZE + 1000)
+        lorecue.downloads.start(book)
+        waitFor("The message") { idle() && problem().isNotEmpty() }
+        assertEquals(context.getString(R.string.download_mismatch), problem())
+        assertEquals(2, asked.size)
+        assertFalse(partial().exists())
+        assertTrue(lorecue.db.allFiles().isEmpty())
+    }
+
+    /** The folder on the server is not there right now. What is loaded stays, and later it goes on from there. */
+    @Test
+    fun aMissingFileKeepsWhatIsLoaded() {
+        val have = interrupted()
+        status = 404
+        lorecue.downloads.start(book)
+        waitFor("The message") { idle() && problem().isNotEmpty() }
+        assertEquals(context.getString(R.string.download_missing), problem())
+        assertTrue(partial().length() >= have)
+        assertEquals(Downloads.State.PARTIAL, state())
+        status = 0
+        asked.clear()
+        finish()
+        assertEquals("bytes=$have-", asked.single().range)
+    }
+
+    @Test
+    fun aRefusalIsShown() {
+        status = 403
+        lorecue.downloads.start(book)
+        waitFor("The message") { idle() && problem().isNotEmpty() }
+        assertEquals(context.getString(R.string.download_refused, 403), problem())
+    }
+
+    /** Another app fills the storage in the meantime. The download makes room, so that the position still fits. */
+    @Test
+    fun stopsWhenTheStorageFillsUp() {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        lorecue.downloads.usable = { if (calls.getAndIncrement() == 0) 10_000_000_000 else 100_000_000 }
+        lorecue.downloads.start(book)
+        waitFor("The message") { idle() && problem().isNotEmpty() }
+        assertEquals(context.getString(R.string.download_no_space), problem())
+        assertFalse(partial().exists())
+        assertEquals(Downloads.State.NONE, state())
+    }
+
+    /** Deleted and wanted again at once. The new download waits for the deleting and is not deleted with it. */
+    @Test
+    fun startingRightAfterDeletingWorks() {
+        finish()
+        // Work that has not ended yet holds up the deleting
+        val old = checkNotNull(lorecue.downloads.begin("a", Owner(address(), "user-1")))
+        lorecue.downloads.delete("a")
+        lorecue.downloads.start(book)
+        repeat(10) {
+            online()
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        assertTrue("nothing starts before that", idle() && asked.size == 1)
+        lorecue.downloads.end(old)
+        waitFor("The second download") { asked.size == 2 }
+        waitFor("The download") { state() == Downloads.State.DONE && idle() }
+        assertArrayEquals(bytes, partial().readBytes())
+    }
+
+    /** A proxy answers with a web page in place of the details. */
+    @Test
+    fun anUnreadableAnswerEndsWithAMessage() {
+        details = "<html>Please wait</html>"
+        lorecue.db.saveBook(book.copy(tracks = emptyList()))
+        lorecue.downloads.start(book)
+        waitFor("The message") { idle() && problem().isNotEmpty() }
+        assertEquals(context.getString(R.string.download_failed), problem())
+    }
+
+    /** Another request finds out that the sign-in has expired while a file is on its way. */
+    @Test
+    fun anExpiredSignInIsNamed() {
+        slow = true
+        lorecue.downloads.start(book)
+        waitFor("The first bytes") { partial().length() > 0 }
+        lorecue.api.javaClass.getDeclaredField("cached").apply { isAccessible = true }.set(lorecue.api, null)
+        waitFor("The message") { idle() && problem().isNotEmpty() }
+        assertEquals(context.getString(R.string.download_sign_in), problem())
+    }
+
+    /** "On this phone" only lists what plays without a connection. */
+    @Test
+    fun onlyCompleteBooksAreOnThisPhone() {
+        interrupted()
+        assertTrue(lorecue.downloads.completeIds().isEmpty())
+        finish()
+        assertEquals(setOf("a"), lorecue.downloads.completeIds())
+        partial().delete()
+        assertTrue(lorecue.downloads.completeIds().isEmpty())
     }
 }

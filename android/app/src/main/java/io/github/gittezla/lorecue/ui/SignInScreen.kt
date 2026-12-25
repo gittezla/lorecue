@@ -9,7 +9,9 @@ import android.view.inputmethod.EditorInfo
 import android.widget.ImageView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
+import io.github.gittezla.lorecue.Lorecue
 import io.github.gittezla.lorecue.R
+import io.github.gittezla.lorecue.data.StorageFull
 import io.github.gittezla.lorecue.net.Address
 import io.github.gittezla.lorecue.net.ServerProbe
 import io.github.gittezla.lorecue.net.ServerProblem
@@ -39,6 +41,9 @@ internal class SignInScreen(host: Shell, private val again: Boolean = false) : S
 
     /** The address without encryption the user has been told about. A second tap goes on with it. */
     private var agreed = ""
+
+    /** Another account signed in and the user is being asked, or the data of the old one is being deleted. */
+    private var switching = false
 
     override val view: View = Page(ctx).apply {
         content.apply {
@@ -87,6 +92,16 @@ internal class SignInScreen(host: Shell, private val again: Boolean = false) : S
         addressChanged()
     }
 
+    /** The app was closed, or the phone turned, while switching accounts. It goes on right there. */
+    override fun onShow() {
+        if (!lorecue.sameAccount) switchAccount()
+    }
+
+    /** The phone was turned during the first sign-in, and the page before this one can no longer go on. */
+    override fun onStatusChanged() {
+        if (!again && !switching && button.isEnabled && lorecue.api.loggedIn && lorecue.sameAccount && lorecue.prefs.userId.isNotEmpty()) done()
+    }
+
     private fun typed(field: TextInputLayout) = field.editText?.text?.toString().orEmpty()
 
     private fun addressChanged() {
@@ -115,6 +130,12 @@ internal class SignInScreen(host: Shell, private val again: Boolean = false) : S
             val found = check.address
             when {
                 found == null -> failed(ctx.explain(check.problem ?: ServerProblem.FAILED, s(R.string.audiobookshelf)))
+                !Address.sameHost(address, found) -> {
+                    // A redirect to another server. Show where the password would go before it does
+                    server.editText?.setText(found)
+                    button.isEnabled = true
+                    say(s(R.string.sign_in_confirm_host, Address.short(found)), problem = false)
+                }
                 !Address.encrypted(found) && found != agreed && !address.trim().startsWith("http://", ignoreCase = true) -> {
                     // Nobody typed http, so say it before the password goes there
                     agreed = found
@@ -129,14 +150,24 @@ internal class SignInScreen(host: Shell, private val again: Boolean = false) : S
 
     private fun signIn(address: String, name: String, secret: String) = host.background({
         try {
-            lorecue.api.login(address, name, secret)
-            lorecue.prefs.serverUrl = address
-            val before = lorecue.prefs.userId
+            // A sync that is running would go on with the new account
+            lorecue.api.cancel()
+            lorecue.sync.alone {
+                val before = lorecue.prefs.serverUrl
+                lorecue.api.login(address, name, secret)
+                lorecue.prefs.serverUrl = address
+                // After a failed switch the address in between belongs to nobody's data, the first one counts
+                if (lorecue.sameAccount) lorecue.prefs.previousServer = ""
+                else if (lorecue.prefs.previousServer.isEmpty()) lorecue.prefs.previousServer = before
+            }
             // Another account than before: its positions must not end up in the new one
-            if (before.isNotEmpty() && before != lorecue.api.userId) OTHER_ACCOUNT else {
-                welcome()
+            val problem = if (!lorecue.sameAccount) OTHER_ACCOUNT else {
+                lorecue.welcome()
                 null
             }
+            // The phone may have been turned in the meantime. The new screen hears of it this way
+            lorecue.sync.request(SyncReason.SIGNED_IN)
+            problem
         } catch (e: SignInException) {
             s(
                 when (e.problem) {
@@ -146,22 +177,18 @@ internal class SignInScreen(host: Shell, private val again: Boolean = false) : S
                     SignInException.Problem.REFUSED -> R.string.sign_in_refused
                 },
             )
+        } catch (_: StorageFull) {
+            s(R.string.sign_in_no_space)
         } catch (e: IOException) {
             ctx.explain(ServerProbe.problem(e), s(R.string.audiobookshelf))
         }
     }) { problem ->
         when (problem) {
             null -> done()
-            OTHER_ACCOUNT -> switchAccount()
+            // If the page was left, the shell opens a new one that asks
+            OTHER_ACCOUNT -> if (host.isCurrent(this)) switchAccount() else host.askForAccount()
             else -> failed(problem)
         }
-    }
-
-    /** Takes over the account that signed in. Blocks. */
-    private fun welcome() {
-        lorecue.prefs.userId = lorecue.api.userId
-        lorecue.log("Signed in")
-        runCatching { lorecue.refreshLibrary() }
     }
 
     private fun failed(text: String) {
@@ -170,12 +197,13 @@ internal class SignInScreen(host: Shell, private val again: Boolean = false) : S
         message.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
     }
 
-    private fun done() {
+    private fun done(switched: Boolean = false) {
         password.editText?.text?.clear()
         button.isEnabled = true
-        lorecue.sync.request(SyncReason.SIGNED_IN)
+        if (switched) lorecue.sync.request(SyncReason.SIGNED_IN)
         when {
-            again && host.onBackFrom(this) -> Unit
+            // The pages below still show books of the old account
+            again && !switched && host.onBackFrom(this) -> Unit
             lorecue.hasLore || lorecue.prefs.setupDone -> host.reset(LibraryScreen(host))
             else -> host.reset(LoreServerScreen(host, first = true))
         }
@@ -183,28 +211,60 @@ internal class SignInScreen(host: Shell, private val again: Boolean = false) : S
 
     /**
      * Another account than before: everything of the old one has to leave the phone, otherwise it would end up in the
-     * progress and backup of the new one. If some of it is only here, ask first; Cancel signs out again.
+     * progress and backup of the new one. Always ask first, and say what is only here. Cancel signs out again.
      */
     private fun switchAccount() {
-        fun go() {
-            // The player still writes its position while unloading, so do that before deleting and on the main thread
-            PlaybackService.instance?.unload()
-            host.background({
-                lorecue.wipeAccount()
-                welcome()
-            }) { done() }
+        if (switching) return
+        switching = true
+        button.isEnabled = false
+        // The user has agreed already, and the deleting goes on since before the phone was turned
+        if (lorecue.leaving) return replaceAccount()
+        host.background({ runCatching { lorecue.wouldLose() }.getOrNull() }) { loss ->
+            if (!host.isCurrent(this)) {
+                // Two questions could be answered differently, so only the page that is open asks
+                switching = false
+                return@background host.askForAccount()
+            }
+            MaterialAlertDialogBuilder(ctx)
+                .setTitle(R.string.other_account_title)
+                .setMessage((listOf(s(R.string.other_account_text)) + ctx.lost(loss)).joinToString("\n\n"))
+                .setCancelable(false)
+                .setNegativeButton(R.string.cancel) { _, _ -> keepAccount() }
+                .setPositiveButton(R.string.other_account_go) { _, _ -> replaceAccount() }
+                .show()
         }
-        if (lorecue.sync.status.pending == 0 && !lorecue.backup.unsaved) return go()
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle(R.string.other_account_title)
-            .setMessage(R.string.other_account_text)
-            .setCancelable(false)
-            .setNegativeButton(R.string.cancel) { _, _ -> host.background({ lorecue.api.logout() }) { failed(s(R.string.other_account_cancelled)) } }
-            .setPositiveButton(R.string.other_account_go) { _, _ -> go() }
-            .show()
+    }
+
+    private fun replaceAccount() {
+        say(s(R.string.other_account_running), problem = false)
+        lorecue.leaving = true
+        // The player still writes its position while unloading, so do that before deleting and on the main thread
+        PlaybackService.instance?.unload()
+        host.background({ runCatching { lorecue.switchAccount() }.isSuccess }) { ok ->
+            switching = false
+            if (ok) done(switched = true) else failed(s(R.string.other_account_failed))
+        }
+    }
+
+    /** The data on the phone stays, and with it the account it belongs to, signed out. */
+    private fun keepAccount() = host.background({
+        // The address first. Signing out can take a while, and the tokens know their own server
+        lorecue.prefs.previousServer.takeIf { it.isNotEmpty() }?.let { lorecue.prefs.serverUrl = it }
+        lorecue.prefs.previousServer = ""
+        lorecue.api.logout()
+    }) {
+        switching = false
+        host.reset(LibraryScreen(host))
+        host.toast(R.string.other_account_cancelled)
     }
 
     private companion object {
         const val OTHER_ACCOUNT = "other account"
     }
 }
+
+/** What would be lost, in words. If it could not be counted, say that something may be. */
+internal fun android.content.Context.lost(loss: Lorecue.Loss?): List<String> = listOfNotNull(
+    loss?.positions?.takeIf { it > 0 }?.let { resources.getQuantityString(R.plurals.sign_out_pending, it, it) },
+    if (loss?.reading == false) null else getString(R.string.sign_out_reading),
+)

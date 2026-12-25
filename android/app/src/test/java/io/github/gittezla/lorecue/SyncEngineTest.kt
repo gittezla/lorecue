@@ -806,4 +806,127 @@ class RecorderTest {
     fun errorStatusesAreIoExceptions() {
         assertTrue(ApiException(500, "x") is IOException)
     }
+
+    /** The storage was full when the player gave the book away. From then on the database counts again. */
+    @Test
+    fun closingForgetsWhatCouldNotBeWritten() {
+        val store = MemoryStore()
+        val recorder = Recorder(store, { 1_000L }, { 0L }, { "s" })
+        recorder.onPlay("a", 10.0)
+        recorder.onTick("a", 10.0, 100.0)
+        store.full = true
+        assertTrue(runCatching { recorder.onPause("a", 20.0, 100.0) }.isFailure)
+        assertEquals("a", recorder.unwritten)
+        runCatching { recorder.close() }
+        assertNull(recorder.unwritten)
+        store.full = false
+        recorder.onPause("a", 20.0, 100.0)
+        assertEquals(10.0, store.progress("a")!!.time, 0.0)
+    }
+
+    /** As long as the position is not written the recorder says so, and the next pause makes up for it. */
+    @Test
+    fun aFullStorageIsMadeUpForLater() {
+        val p = Phone()
+        p.book(book)
+        p.listen(book, 60.0)
+        p.sync()
+        assertNull(p.recorder.unwritten)
+        p.store.full = true
+        p.recorder.onPlay(book, 60.0)
+        p.clock.advance(5.0)
+        assertThrows(IllegalStateException::class.java) { p.recorder.onTick(book, 65.0, 36_000.0) }
+        assertThrows(IllegalStateException::class.java) { p.recorder.onPause(book, 65.0, 36_000.0) }
+        assertEquals(book, p.recorder.unwritten)
+        assertFalse(p.store.progress(book)!!.dirty)
+        p.store.full = false
+        p.recorder.onPause(book, 65.0, 36_000.0)
+        assertNull(p.recorder.unwritten)
+        assertEquals(65.0, p.time(book), 0.01)
+
+        // A long jump while paused
+        p.store.full = true
+        assertThrows(IllegalStateException::class.java) { p.recorder.onSeek(book, 65.0, 5000.0, 36_000.0) }
+        assertEquals(book, p.recorder.unwritten)
+        p.store.full = false
+        p.recorder.onPause(book, 5000.0, 36_000.0)
+        assertEquals(5000.0, p.time(book), 0.01)
+        assertNull(p.recorder.unwritten)
+    }
+
+    /** A book that is not in the player has no next pause. The loaded one must not notice anything. */
+    @Test
+    fun aFailedMoveOfAnotherBookLeavesTheLoadedOneAlone() {
+        val p = Phone()
+        p.listen("other", 30.0)
+        p.listen(book, 60.0, pause = false)
+        p.store.full = true
+        assertThrows(IllegalStateException::class.java) { p.recorder.onSeek("other", 30.0, 900.0, 36_000.0, loaded = false) }
+        p.store.full = false
+        assertNull(p.recorder.unwritten)
+        p.clock.advance(5.0)
+        p.recorder.onPause(book, 65.0, 36_000.0)
+        assertEquals(65.0, p.time(book), 0.01)
+        assertEquals(30.0, p.time("other"), 0.01)
+    }
+
+    /** An incomplete list sends no book back to the start while the server still knows its position. */
+    @Test
+    fun anEmptyListResetsNothing() {
+        val p = Phone()
+        p.book(book)
+        p.listen(book, 600.0)
+        p.sync()
+        p.abs.emptyList = true
+        p.sync()
+        assertEquals(600.0, p.time(book), 0.01)
+        assertEquals(600.0, p.abs.progress[book]!!.time, 0.01)
+        // It was really deleted there, so the phone follows
+        p.abs.progress.clear()
+        p.sync()
+        assertEquals(0.0, p.time(book), 0.01)
+    }
+
+    /** Position and history belong together. If there is no room for the entry, the old position stays. */
+    @Test
+    fun aPositionFromTheServerIsAlwaysInTheHistory() {
+        val p = Phone()
+        p.book(book)
+        p.listen(book, 600.0)
+        p.sync()
+        p.abs.otherWriter(book, 2400.0)
+        p.store.full = true
+        assertThrows(IllegalStateException::class.java) { p.sync() }
+        assertEquals(600.0, p.time(book), 0.01)
+        p.store.full = false
+        p.sync()
+        val noted = p.store.history.single { it.note == Note.FROM_SERVER }
+        assertEquals(600.0, noted.fromTime!!, 0.01)
+        assertEquals(2400.0, noted.time, 0.01)
+        assertEquals(2400.0, p.time(book), 0.01)
+    }
+
+    /** Somebody sets the clock back after a report. What is heard after that still reaches the server. */
+    @Test
+    fun aClockSetBackLosesNoListeningTime() {
+        val p = Phone()
+        p.book(book)
+        p.listen(book, 600.0)
+        p.sync()
+        p.clock.now -= 600_000
+        p.listen(book, 120.0)
+        p.sync()
+        assertEquals(720.0, p.abs.sessions.values.sumOf { it.listened }, 0.01)
+    }
+
+    /** Somebody signs out while a sync still runs. It must not create the book again at position 0. */
+    @Test
+    fun aSyncThatEndsAfterDeletingCreatesNothing() {
+        val p = Phone()
+        p.book(book)
+        p.listen(book, 600.0)
+        p.abs.afterSession = { p.store.rows.clear() }
+        p.sync()
+        assertNull(p.store.progress(book))
+    }
 }

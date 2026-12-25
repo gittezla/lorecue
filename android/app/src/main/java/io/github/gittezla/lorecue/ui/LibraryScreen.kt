@@ -226,13 +226,21 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
         }
     }
 
-    private fun reload() = host.background({
+    /** Counts the runs. Only the latest one may show what it read, an older one can end after it. */
+    private var reloads = 0
+
+    private fun reload() {
+        val run = ++reloads
+        load { if (run == reloads) it() }
+    }
+
+    private fun load(show: (() -> Unit) -> Unit) = host.background({
         runCatching {
             val all = Shelf.load(lorecue)
             all to Shelf.started(all, lorecue.prefs.setAside).mapIndexed { i, b -> Row.Continue(b, Shelf.where(ctx, lorecue, b), i == 0) }
         }.onFailure { lorecue.log("The library could not be read, ${it.javaClass.simpleName}") }.getOrNull()
     }) { result ->
-        if (result != null) {
+        if (result != null) show {
             loaded = true
             books = result.first
             started = result.second
@@ -490,13 +498,11 @@ internal fun Shell.toggleFinished(book: Book, finished: Boolean) {
 
 private fun Shell.applyFinished(book: Book, finished: Boolean) {
     if (finished) {
-        moveTo(book.id, 0.0, Note.RESTARTED)
-        toast(R.string.marked_unfinished)
+        if (moveTo(book.id, 0.0, Note.RESTARTED)) toast(R.string.marked_unfinished)
     } else {
         // For Audiobookshelf finished means that the position is at the end. The old one stays in the history
         val from = lorecue.db.progress(book.id)?.time ?: 0.0
-        moveTo(book.id, book.duration, Note.MARKED_FINISHED)
-        toast(if (from > 60) context.getString(R.string.marked_finished_from, TimeText.clock(from)) else context.getString(R.string.marked_finished))
+        if (moveTo(book.id, book.duration, Note.MARKED_FINISHED)) toast(if (from > 60) context.getString(R.string.marked_finished_from, TimeText.clock(from)) else context.getString(R.string.marked_finished))
     }
 }
 

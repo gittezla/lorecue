@@ -134,4 +134,15 @@ class AddressTest {
         val both = ConnectException("Connection refused").apply { addSuppressed(SSLHandshakeException("Trust anchor for certification path not found.")) }
         assertEquals("refused at one address, a bad certificate at the other", ServerProblem.CERTIFICATE, ServerProbe.problem(both))
     }
+
+    /** Before a password goes to another host than the typed one, the user has to agree. */
+    @Test
+    fun noticesAnotherHost() {
+        assertTrue(Address.sameHost("books.example.com", "https://books.example.com"))
+        assertTrue(Address.sameHost("http://Books.example.com:80/abs/", "https://books.example.com/abs"))
+        assertTrue(Address.sameHost("192.0.2.10:13378", "http://192.0.2.10:13378"))
+        assertFalse(Address.sameHost("books.example.com", "https://books.example.com.evil.example"))
+        assertFalse(Address.sameHost("books.example.com", "https://evil.example/books.example.com"))
+        assertFalse(Address.sameHost("example.com", "https://www.example.com"))
+    }
 }

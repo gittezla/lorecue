@@ -255,7 +255,7 @@ internal class PageView(context: Context) : View(context) {
     }
 
     /** The sentence at a point of the page. */
-    fun sentenceAt(x: Float, y: Float): Int? = charAt(x, y)?.let { (p, offset) -> pages?.sentenceAt(p, offset) }
+    fun sentenceAt(x: Float, y: Float): Int? = charAt(x, y)?.let { (p, offset) -> pages?.takeIf { it.book.sentenceCount(p) > 0 }?.sentenceAt(p, offset) }
 
     /** The word at a point of the page, null next to the text. */
     fun wordAt(x: Float, y: Float): String? = charAt(x, y)?.let { (p, offset) ->

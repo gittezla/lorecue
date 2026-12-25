@@ -88,6 +88,7 @@ class TextLoader(
     private fun tell(end: End?) = notify { listeners.forEach { it(end) } }
 
     private fun run(mine: Job): End {
+        if (free() < RESERVE) return End.NO_SPACE
         if (!store.refreshList()) return End.OFFLINE
         val missing = store.missing()
         step(mine, Progress(0, missing.size))

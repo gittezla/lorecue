@@ -11,6 +11,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -30,7 +31,9 @@ import io.github.gittezla.lorecue.core.TimeText
 import io.github.gittezla.lorecue.data.Db
 import io.github.gittezla.lorecue.net.AbsApi
 import java.io.IOException
+import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -38,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** What started a sync. [text] is for the log. */
 enum class SyncReason(val text: String) {
     OPENED("app opened"), SIGNED_IN("signed in"), MANUAL("asked for"), PLAY("play"), PLAYING("playing"), PAUSED("paused"), SEEK("moved"),
-    CLOSED("player closed"), CAR("car"), RETRY("retry"), ANSWERED("question answered"), NETWORK("network changed"), BACKGROUND("background"),
+    CLOSED("player closed"), CAR("car"), RETRY("retry"), ANSWERED("question answered"), NETWORK("network changed"), BACKGROUND("background"), SIGN_OUT("signing out"),
 }
 
 /** Something the user should know about a position, in words. */
@@ -118,7 +121,7 @@ class SyncRunner(
     }
 
     private fun networkChanged() {
-        networkChangedAt = System.currentTimeMillis()
+        networkChangedAt = SystemClock.elapsedRealtime()
         main.removeCallbacks(afterNetworkChange)
         main.postDelayed(afterNetworkChange, 1500)
     }
@@ -138,9 +141,28 @@ class SyncRunner(
         }
     }
 
-    /** For background work: syncs and waits for the end. */
-    fun runAndWait(reason: SyncReason) {
-        io.submit { run(reason) }.get(3, TimeUnit.MINUTES)
+    /**
+     * Runs [work] while no sync is running. Blocks. For signing in and for deleting. A sync in the middle of that would
+     * mix two accounts.
+     */
+    fun <T> alone(work: () -> T): T = try {
+        io.submit(Callable(work)).get()
+    } catch (e: ExecutionException) {
+        throw e.cause ?: e
+    }
+
+    /** The account changed. Notices of the old one go, and whoever shows the state of the sync hears about it. */
+    fun accountChanged() {
+        main.post { notices.clear() }
+        io.execute {
+            status = Status(State.NEVER, 0, 0)
+            publish(State.NEVER, pendingCount())
+        }
+    }
+
+    /** Syncs and waits for the end, but not longer than [maxSeconds]. Blocks. */
+    fun runAndWait(reason: SyncReason, maxSeconds: Long = 180) {
+        io.submit { run(reason) }.get(maxSeconds, TimeUnit.SECONDS)
     }
 
     /**
@@ -149,8 +171,9 @@ class SyncRunner(
      * of reach or was asked a moment ago.
      */
     fun checkBeforePlay(itemId: String, done: () -> Unit) {
-        val now = System.currentTimeMillis()
-        val fresh = now - (lastItemCheck[itemId] ?: 0) < 30_000
+        // This clock never jumps. If somebody set the time back, there would be no check for hours otherwise
+        val now = SystemClock.elapsedRealtime()
+        val fresh = lastItemCheck[itemId]?.let { now - it < 30_000 } == true
         val knownOffline = lastFailAt > 0 && lastFailAt > networkChangedAt && now - lastFailAt < 60_000
         if (!api.loggedIn || !sameAccount() || fresh || knownOffline || !hasNetwork()) {
             done()
@@ -159,9 +182,11 @@ class SyncRunner(
         }
         io.execute {
             try {
-                if (api.ping()) {
+                if (!sameAccount()) {
+                    // Somebody else signed in while this was waiting
+                } else if (api.ping()) {
                     deliver(engine.syncItem(itemId))
-                    main.post { lastItemCheck[itemId] = System.currentTimeMillis() }
+                    main.post { lastItemCheck[itemId] = SystemClock.elapsedRealtime() }
                     publish(status.state, pendingCount())
                 } else {
                     failed(State.WAITING)
@@ -220,14 +245,20 @@ class SyncRunner(
         }
     }
 
-    /** Books still waiting for the server. Those deleted there do not count, or the background work would never end. */
-    private fun pendingCount(): Int = (db.pendingItems() - engine.gone).size
+    private fun pendingCount(): Int = runCatching { openItems() }.getOrDefault(status.pending)
+
+    /**
+     * Books still waiting for the server, fresh from the database. [status] can be a minute old during playback. Those
+     * deleted on the server do not count, or the background work would never end.
+     */
+    fun openItems(): Int = (db.pendingItems() - engine.gone).size
 
     /** Is there anything another try could send? A book that waits for the user's answer does not count. */
-    private fun retryHelps(): Boolean = (db.pendingItems() - engine.gone - db.conflicts().map { it.itemId }.toSet()).isNotEmpty()
+    private fun retryHelps(): Boolean =
+        runCatching { (db.pendingItems() - engine.gone - db.conflicts().map { it.itemId }.toSet()).isNotEmpty() }.getOrDefault(true)
 
     private fun failed(state: State) {
-        lastFailAt = System.currentTimeMillis()
+        lastFailAt = SystemClock.elapsedRealtime()
         publish(state, pendingCount())
     }
 
@@ -250,25 +281,31 @@ class SyncRunner(
 
     /** Open questions are on the phone, so they are back after a restart, and gone once they are settled. */
     private fun showConflicts() {
-        val open = db.conflicts()
+        val open = runCatching { db.conflicts() }.getOrNull() ?: return
         notices.removeAll { n -> n is SyncEvent.Conflict && open.none { it.itemId == n.itemId && it.server == n.server } }
         for (c in open) if (notices.none { it is SyncEvent.Conflict && it.itemId == c.itemId }) notices += SyncEvent.Conflict(c.itemId, c.phoneTime, c.server)
     }
 
     /** The answer to a conflict: go on with the phone's position. Main thread. */
     fun keepPhone(e: SyncEvent.Conflict) {
-        engine.settle(e.itemId, e.server)
+        // With a full storage the question stays open and comes back
+        if (!settle(e.itemId, e.server)) return
         notices.remove(e)
         request(SyncReason.ANSWERED)
     }
 
-    /** The answer to a conflict or a hint: go on at the server's position. [move] sets it on the phone. Main thread. */
-    fun takeServer(itemId: String, server: ServerProgress, move: () -> Unit) {
+    /**
+     * The answer to a conflict or a hint: go on at the server's position. [move] sets it on the phone and says whether
+     * that worked. Main thread.
+     */
+    fun takeServer(itemId: String, server: ServerProgress, move: () -> Boolean) {
         // Move first. A sync in between would send the old position otherwise
-        move()
-        engine.settle(itemId, server)
-        request(SyncReason.ANSWERED)
+        if (!move()) return
+        if (settle(itemId, server)) request(SyncReason.ANSWERED)
     }
+
+    private fun settle(itemId: String, server: ServerProgress) = runCatching { engine.settle(itemId, server) }
+        .onFailure { log("The answer could not be stored (${it.javaClass.simpleName})") }.isSuccess
 
     private fun deliver(events: List<SyncEvent>) {
         if (events.isEmpty()) return

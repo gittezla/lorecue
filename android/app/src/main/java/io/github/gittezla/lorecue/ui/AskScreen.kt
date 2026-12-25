@@ -68,6 +68,8 @@ internal class AskScreen(host: Shell, private val key: String, private val title
     override fun onShow() {
         lorecue.chat.listeners.addIfAbsent(listener)
         refresh(toEnd = true)
+        // Perhaps there is room again for the answers that did not fit before
+        if (lorecue.chat.unsaved(key)) host.background({ lorecue.chat.flush() }) { stored -> if (stored && host.isCurrent(this)) render(toEnd = false) }
     }
 
     override fun onTick() {
@@ -141,6 +143,7 @@ internal class AskScreen(host: Shell, private val key: String, private val title
                 val where = if (known?.text?.let { book -> t.until >= book.sentences.size } == true) "" else t.chapter.ifBlank { known?.text?.chapterTitle((t.until - 1).coerceAtLeast(0)).orEmpty() }
                 if (where.isNotEmpty()) add(ctx.text(s(R.string.asked_in, where), Type.SMALL, R.color.ink_muted), top = 8)
             }
+            if (lorecue.chat.unsaved(key)) add(ctx.text(s(R.string.ask_unsaved), Type.SMALL, R.color.danger), top = 12)
             if (now.waiting) {
                 now.pending?.let { question(it.question) }
                 add(ctx.text(s(R.string.ask_waiting), Type.LABEL, R.color.ink_muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, top = 8)

@@ -124,6 +124,9 @@ internal class ReaderScreen(
     private var awaited = startAt ?: -1.0
     private var awaitedUntil = System.currentTimeMillis() + AWAIT_MS
 
+    /** Everything on the phone belonged to this account when the page was opened. */
+    private val opened = store.generation
+
     /** The page was left. A text that arrives after that is released at once. */
     @Volatile
     private var closed = false
@@ -303,11 +306,12 @@ internal class ReaderScreen(
         if (text == null) {
             // A thread of its own, so that requests that hang elsewhere do not hold up a text that is on the phone
             Thread({
-                val loaded = store.open(key)
-                if (closed) store.close(key)
+                val loaded = store.open(key, holder = this)
+                if (closed) store.close(this)
                 val counted = loaded?.let { ReadPace(it) }
                 val known = if (loaded != null) store.loreLocal(key) else null
                 host.post {
+                    if (closed) return@post
                     text = loaded
                     pace = counted
                     failed = loaded == null
@@ -334,11 +338,12 @@ internal class ReaderScreen(
     }
 
     override fun onClose() {
-        // Signed out in the meantime: there is nothing left the position would belong to
-        if (!following && !finished && lastPage() && pageIndex > 0 && !jump.hides(readSentence) && store.entry(key) != null) finish()
+        // Signed out in the meantime: there is nothing left the position would belong to. And turning the phone is no
+        // turning of the last page
+        if (!host.gone && !following && !finished && lastPage() && pageIndex > 0 && !jump.hides(readSentence) && opened == store.generation && store.entry(key) != null) finish()
         closed = true
         generation++
-        store.close(key)
+        store.close(this)
     }
 
     override fun onBack(): Boolean {
@@ -568,6 +573,8 @@ internal class ReaderScreen(
         if (audio && !stillAwaited()) {
             val heard = heardTime()
             val now = t.sentenceAt(heard)
+            // Between two sentences, or after following, the last one shown counts and not the place from the opening
+            if (following && now >= 0) readSentence = now
             if (now != active) {
                 active = now
                 pageView.active = now
@@ -612,7 +619,8 @@ internal class ReaderScreen(
         }
         following = false
         pageView.dimOthers = false
-        jump = jump.turned()
+        // Whoever reads on after a jump has no use for the way back. Turning back does not mean that
+        if (direction == 1) jump = jump.turned()
         if (look.fullPage && barsShown) setBars(false)
         showPage(to, direction)
         readSentence = p.firstSentence(to)
@@ -632,6 +640,7 @@ internal class ReaderScreen(
         active = sentence
         pageView.active = sentence
         following = true
+        readSentence = sentence
         pageView.dimOthers = true
         barsShownAt = System.currentTimeMillis()
         renderBars()
@@ -914,7 +923,11 @@ internal class ReaderScreen(
 
     private fun showImage(index: Int) = imageLoader.execute {
         val bitmap = store.image(key, index)?.let { decode(it, VIEW_IMAGE_PX) }
-        host.post { if (bitmap != null) ZoomImageView.show(ctx, bitmap) else host.toast(R.string.image_failed) }
+        host.post {
+            // The page was left while the image was loading
+            if (closed || !host.isCurrent(this)) return@post
+            if (bitmap != null) ZoomImageView.show(ctx, bitmap) else host.toast(R.string.image_failed)
+        }
     }
 
     // ---- Look ----

@@ -2,6 +2,7 @@ package io.github.gittezla.lorecue.net
 
 import io.github.gittezla.lorecue.core.ApiException
 import io.github.gittezla.lorecue.core.AuthException
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -16,12 +17,19 @@ class LoreApi(private val baseUrl: () -> String, private val abs: AbsApi) {
 
     val configured: Boolean get() = baseUrl().isNotEmpty()
 
-    /** For questions and paid reading: waits a long time for the answer and never asks a second time by itself. */
+    /**
+     * For questions and paid reading: waits a long time for the answer and never asks a second time by itself. It has its
+     * own calls, so that [AbsApi.cancel] before signing in does not end a question that costs money.
+     */
     private val patient: OkHttpClient = abs.http.newBuilder()
+        .dispatcher(Dispatcher())
         .readTimeout(180, TimeUnit.SECONDS)
         .callTimeout(200, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
+
+    /** The account is gone, and nobody waits for its answers any more. */
+    fun cancel() = patient.dispatcher.cancelAll()
 
     /** The list of texts as JSON. */
     fun books(): String = text(abs.http, request("/v1/books"))

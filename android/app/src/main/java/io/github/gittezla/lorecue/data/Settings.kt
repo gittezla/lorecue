@@ -1,6 +1,8 @@
 package io.github.gittezla.lorecue.data
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -9,7 +11,10 @@ import io.github.gittezla.lorecue.core.SummaryAccess
 import io.github.gittezla.lorecue.net.TokenStore
 import io.github.gittezla.lorecue.net.Tokens
 import org.json.JSONObject
+import java.io.IOException
+import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -112,17 +117,33 @@ class Prefs(context: Context) {
         get() = sp.getString("backupHash", "").orEmpty()
         set(value) = sp.edit { putString("backupHash", value) }
 
+    /**
+     * Checksum of the backup on the server if it holds this phone's data and nothing else. Empty if another phone added
+     * something. Older versions only ever sent their own data.
+     */
+    var backupThere: String
+        get() = sp.getString("backupThere", null) ?: backupHash
+        set(value) = sp.edit { putString("backupThere", value) }
+
     var backupAnswered: Boolean
         get() = sp.getBoolean("backupAnswered", false)
         set(value) = sp.edit { putBoolean("backupAnswered", value) }
 
-    fun clearBackup() = sp.edit {
+    fun clearBackup() = sp.edit(commit = true) {
         remove("backupAt")
         remove("backupHash")
+        remove("backupThere")
         remove("backupAnswered")
     }
 
-    fun clearAccount() = sp.edit {
+    /** The server of the account whose data is on the phone, while another one is signed in. */
+    var previousServer: String
+        get() = sp.getString("previousServer", "").orEmpty()
+        set(value) = sp.edit { if (value.isEmpty()) remove("previousServer") else putString("previousServer", value) }
+
+    /** Fails with [StorageFull] if the old values would be back after a restart. */
+    fun clearAccount() = sp.change {
+        remove("previousServer")
         remove("userId")
         remove("libraryId")
         remove("lastBookId")
@@ -139,6 +160,15 @@ class Prefs(context: Context) {
     }
 }
 
+/** Something could not be stored because there is no room left on the phone. */
+class StorageFull : IOException("The storage of the phone is full")
+
+/** Changes settings and waits until they are stored. The usual way does not tell when that fails. */
+@SuppressLint("UseKtx")
+internal fun SharedPreferences.change(change: SharedPreferences.Editor.() -> Unit) {
+    if (!edit().apply(change).commit()) throw StorageFull()
+}
+
 enum class Theme(val key: String) { SYSTEM("system"), LIGHT("light"), DARK("dark") }
 
 /**
@@ -148,10 +178,10 @@ enum class Theme(val key: String) { SYSTEM("system"), LIGHT("light"), DARK("dark
 class TokenVault(context: Context) : TokenStore {
     private val sp = context.getSharedPreferences("account", Context.MODE_PRIVATE)
 
-    override fun load(): Tokens? = open("tokens")?.let { o -> Tokens(o.getString("access"), o.getString("refresh"), o.getString("user"), o.optString("name")) }
+    override fun load(): Tokens? = open("tokens")?.let { o -> Tokens(o.getString("access"), o.getString("refresh"), o.getString("user"), o.optString("name"), o.optString("server")) }
 
     override fun save(tokens: Tokens?) =
-        seal("tokens", tokens?.let { JSONObject().put("access", it.access).put("refresh", it.refresh).put("user", it.userId).put("name", it.username) })
+        seal("tokens", tokens?.let { JSONObject().put("access", it.access).put("refresh", it.refresh).put("user", it.userId).put("name", it.username).put("server", it.server) })
 
     private fun open(name: String): JSONObject? {
         val packed = sp.getString(name, null) ?: return null
@@ -167,14 +197,32 @@ class TokenVault(context: Context) : TokenStore {
     }
 
     private fun seal(name: String, value: JSONObject?) {
-        if (value == null) {
-            sp.edit(commit = true) { remove(name) }
-            return
+        if (value == null) return sp.change { remove(name) }
+        val plain = value.toString().toByteArray(Charsets.UTF_8)
+        val packed = try {
+            encrypt(plain)
+        } catch (_: GeneralSecurityException) {
+            encryptAnew(plain)
+        } catch (_: ProviderException) {
+            encryptAnew(plain)
         }
+        sp.change { putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)) }
+    }
+
+    private fun encrypt(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORM)
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val packed = cipher.iv + cipher.doFinal(value.toString().toByteArray(Charsets.UTF_8))
-        sp.edit(commit = true) { putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)) }
+        return cipher.iv + cipher.doFinal(plain)
+    }
+
+    /** The key is there but of no use any more, which happens after some system updates. What it protected is lost anyway. */
+    private fun encryptAnew(plain: ByteArray): ByteArray = try {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+        encrypt(plain)
+    } catch (e: GeneralSecurityException) {
+        throw IOException("The key store of the phone does not work", e)
+    } catch (e: ProviderException) {
+        throw IOException("The key store of the phone does not work", e)
     }
 
     private fun key(): SecretKey {

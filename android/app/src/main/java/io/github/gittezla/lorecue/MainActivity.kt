@@ -74,6 +74,12 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    /** The process can live on for the playback. Otherwise nobody would release the text that is open. */
+    override fun onDestroy() {
+        shell.onDestroy()
+        super.onDestroy()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putStringArrayList(ROUTES, ArrayList(shell.routes()))

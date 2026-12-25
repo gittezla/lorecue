@@ -30,9 +30,11 @@ import io.github.gittezla.lorecue.net.AbsApi
 import io.github.gittezla.lorecue.net.DeviceInfo
 import io.github.gittezla.lorecue.net.Library
 import io.github.gittezla.lorecue.net.LoreApi
+import io.github.gittezla.lorecue.sync.SyncReason
 import io.github.gittezla.lorecue.sync.SyncRunner
 import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
@@ -61,13 +63,37 @@ class Lorecue private constructor(val app: Context) {
 
     val chat = BookChat(read, { key, body -> lore.ask(key, body) }, { work -> Thread(work, "lorecue-ask").start() }, { main.post(it) })
 
-    val backup = ServerBackup(read, prefs, { lore.backup() }, { lore.sendBackup(it) }, { main.post(it) })
+    val backup = ServerBackup(read, prefs, { lore.backup() }, { lore.sendBackup(it) }, { main.post(it) }, sameAccount = { sameAccount })
 
     /** The data on the phone belongs to the account that is signed in. After another one signed in only once the old data is gone. */
-    private val sameAccount get() = prefs.userId.isEmpty() || api.userId.isEmpty() || prefs.userId == api.userId
+    val sameAccount get() = prefs.userId.isEmpty() || api.userId.isEmpty() || prefs.userId == api.userId
 
     /** Whose data the app may fetch and store right now, null while nobody is signed in or the accounts are being switched. */
     val owner: Owner? get() = if (api.loggedIn && sameAccount) Owner(prefs.serverUrl, api.userId) else null
+
+    /**
+     * Somebody is signing out or switching accounts right now. Until that is over nothing starts to play. The player
+     * would write into what is being deleted.
+     */
+    @Volatile
+    var leaving = false
+
+    /** Goes up with every account that leaves the phone. Together with [storing] it keeps late answers out of the next one. */
+    @Volatile
+    internal var round = 0
+        private set
+    private val storing = Any()
+
+    /** Asks the server and stores the answer, unless the account has left the phone in the meantime. Blocks. */
+    internal fun <T> fetchAndKeep(ask: () -> T, store: (T) -> Unit): T {
+        val asked = round
+        val answer = ask()
+        synchronized(storing) {
+            if (asked != round || !sameAccount) throw IOException("the account has changed")
+            store(answer)
+        }
+        return answer
+    }
 
     /** The book that is playing or about to play. Syncing does not touch its position. */
     @Volatile
@@ -111,15 +137,20 @@ class Lorecue private constructor(val app: Context) {
 
     /** Fetches the list of the library and stores it. Blocks. */
     fun refreshLibrary(): List<Book> {
-        libraries = api.libraries()
-        var libraryId = prefs.libraryId
-        if (libraries.none { it.id == libraryId }) {
-            libraryId = libraries.firstOrNull()?.id ?: return emptyList()
-            prefs.libraryId = libraryId
+        var libraryId = ""
+        fetchAndKeep({ api.libraries() }) { all ->
+            libraries = all
+            libraryId = prefs.libraryId
+            if (all.none { it.id == libraryId }) {
+                libraryId = all.firstOrNull()?.id.orEmpty()
+                if (libraryId.isNotEmpty()) prefs.libraryId = libraryId
+            }
         }
-        val books = api.items(libraryId)
-        db.saveLibrary(libraryId, books)
-        prefs.libraryLoadedAt = System.currentTimeMillis()
+        if (libraryId.isEmpty()) return emptyList()
+        fetchAndKeep({ api.items(libraryId) }) { books ->
+            db.saveLibrary(libraryId, books)
+            prefs.libraryLoadedAt = System.currentTimeMillis()
+        }
         // Fetch books the server changed (file replaced, new chapters) while it can be reached. The book that is
         // playing waits until next time, so that no file disappears under the playback
         for (id in db.staleBooks(libraryId)) {
@@ -132,7 +163,7 @@ class Lorecue private constructor(val app: Context) {
 
     /** Fetches the list of texts, and the text of the last book so that it is there on the go. Blocks. */
     fun refreshTexts(maxAgeMs: Long = TEXTS_MAX_AGE_MS) {
-        if (!api.loggedIn || !hasLore) return
+        if (!api.loggedIn || !sameAccount || !hasLore) return
         read.refreshList(maxAgeMs)
         read.entryForItem(prefs.lastBookId)?.let { read.prefetch(it.key) }
         // The knowledge is small, so take it along for all texts on the phone
@@ -146,8 +177,10 @@ class Lorecue private constructor(val app: Context) {
     fun refreshStats(maxAgeMs: Long): Boolean {
         if (!api.loggedIn || System.currentTimeMillis() - prefs.statsLoadedAt < maxAgeMs) return false
         return runCatching {
-            db.saveServerDays(api.listeningDays())
-            prefs.statsLoadedAt = System.currentTimeMillis()
+            fetchAndKeep({ api.listeningDays() }) {
+                db.saveServerDays(it)
+                prefs.statsLoadedAt = System.currentTimeMillis()
+            }
             true
         }.getOrDefault(false)
     }
@@ -175,8 +208,7 @@ class Lorecue private constructor(val app: Context) {
 
     /** Fetches tracks and chapters of a book and stores them. Blocks. */
     fun refreshBook(itemId: String): Book {
-        val book = api.item(itemId)
-        db.saveBook(book)
+        val book = fetchAndKeep({ api.item(itemId) }) { db.saveBook(it) }
         downloads.dropForeign(book)
         return book
     }
@@ -184,43 +216,95 @@ class Lorecue private constructor(val app: Context) {
     /** Uses another Lorecue server, or none if [address] is empty. Blocks. */
     fun setLoreServer(address: String) {
         if (address == prefs.loreUrl) return
-        chat.reset()
+        chat.reset(keepAnswers = true)
         texts.stop()
+        // First the address, then the texts. What the old server still sends then finds that its time is over
+        backup.reset { prefs.loreUrl = address }
         read.clearTexts()
-        backup.reset()
-        prefs.loreUrl = address
         prefs.canAsk = false
         prefs.summaryAccess = SummaryAccess.NONE
         if (address.isNotEmpty()) refreshTexts(0)
     }
 
-    /**
-     * One last backup before signing out, because [signOut] deletes bookmarks, reading positions and questions.
-     * false if some of that is only on this phone, so ask first. Blocks.
-     */
-    fun secureReading(): Boolean {
-        if (canBackUp) backup.run()
-        return !backup.unsaved
+    /** What signing out would lose: listening positions the server does not have yet, and reading data without a backup. */
+    data class Loss(val positions: Int, val reading: Boolean) {
+        val none get() = positions == 0 && !reading
     }
 
-    /** Signs out: deletes the tokens and everything that belongs to the account. [secureReading] comes first. Blocks. */
+    /** Counts afresh. The state of the sync can be a minute old. Blocks. */
+    fun wouldLose() = Loss(sync.openItems(), !chat.flush() || backup.unsaved)
+
+    /**
+     * One last sync and backup before signing out, because [signOut] deletes everything on this phone. Returns what is
+     * still only here, so ask first. Blocks for half a minute at most, plus the backup.
+     */
+    fun secure(): Loss {
+        runCatching { sync.runAndWait(SyncReason.SIGN_OUT, 30) }
+        chat.flush()
+        if (canBackUp) backup.secure()
+        return wouldLose()
+    }
+
+    /** Signs out: deletes the tokens and everything that belongs to the account. [secure] comes first. Blocks. */
+    @Synchronized
     fun signOut() {
-        downloads.stopAll()
-        api.logout()
-        wipeAccount()
+        leaving = true
+        try {
+            downloads.stopAll()
+            api.logout()
+            wipeAccount()
+            // The tokens once more, in case the storage was full before everything else was deleted
+            api.forget()
+        } finally {
+            leaving = false
+            sync.accountChanged()
+        }
+    }
+
+    /**
+     * Another account signed in than the one whose data is on the phone: deletes that data and takes the new account
+     * over. If two screens ask for it, the second one waits and finds nothing left to delete. Blocks.
+     */
+    @Synchronized
+    fun switchAccount() {
+        leaving = true
+        try {
+            // Signed out in the meantime, so there is no account that could take over
+            check(api.loggedIn) { "Nobody is signed in" }
+            if (!sameAccount) wipeAccount()
+            welcome()
+        } finally {
+            leaving = false
+            sync.accountChanged()
+        }
+    }
+
+    /** Takes over the account that signed in. Blocks. */
+    fun welcome() {
+        prefs.userId = api.userId
+        log("Signed in")
+        runCatching { refreshLibrary() }
     }
 
     /** Deletes everything that belongs to the previous account. The addresses stay for the next sign-in. Blocks. */
     fun wipeAccount() {
+        // Waits for a backup that is running, it would find half of the data otherwise
+        backup.reset()
         chat.reset()
         texts.stop()
         downloads.deleteAll()
-        db.wipe()
-        covers.clear()
+        api.cancel()
+        lore.cancel()
+        sync.alone {
+            synchronized(storing) {
+                round++
+                db.wipe()
+                covers.clear()
+                libraries = emptyList()
+            }
+        }
         read.clear()
         prefs.clearAccount()
-        libraries = emptyList()
-        backup.reset()
     }
 
     companion object {
@@ -242,6 +326,8 @@ class Lorecue private constructor(val app: Context) {
             instance ?: synchronized(this) {
                 instance ?: Lorecue(context.applicationContext).also {
                     instance = it
+                    // The app was ended between signing in and noting whose data this is
+                    if (it.prefs.userId.isEmpty() && it.api.loggedIn) it.prefs.userId = it.api.userId
                     it.sync.start()
                 }
             }
@@ -280,22 +366,22 @@ class Covers(private val lorecue: Lorecue) {
     fun fetch(itemId: String): Bitmap? {
         synchronized(missing) { if (itemId in missing) return null }
         if (!lorecue.api.loggedIn) return null
-        lorecue.api.http.newCall(Request.Builder().url(lorecue.api.coverUrl(itemId)).build()).execute().use { response ->
-            if (!response.isSuccessful) {
-                if (response.code == 404) synchronized(missing) { missing += itemId }
-                return null
-            }
-            // A temporary file for each request: app and car can fetch the same cover at the same time
-            val tmp = File(dir, "$itemId.${System.nanoTime()}.tmp")
-            try {
-                tmp.outputStream().use { out -> response.body.byteStream().copyTo(out) }
-                tmp.renameTo(file(itemId))
-            } finally {
-                tmp.delete()
-            }
+        // A temporary file for each request: app and car can fetch the same cover at the same time
+        val tmp = File(dir, "$itemId.${System.nanoTime()}.tmp")
+        try {
+            lorecue.fetchAndKeep({ download(itemId, tmp) }) { there -> if (there) tmp.renameTo(file(itemId)) }
+        } finally {
+            tmp.delete()
         }
         return decode(itemId)
     }
+
+    private fun download(itemId: String, to: File): Boolean =
+        lorecue.api.http.newCall(Request.Builder().url(lorecue.api.coverUrl(itemId)).build()).execute().use { response ->
+            if (response.code == 404) synchronized(missing) { missing += itemId }
+            if (response.isSuccessful) to.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+            response.isSuccessful
+        }
 
     fun clear() {
         memory.evictAll()

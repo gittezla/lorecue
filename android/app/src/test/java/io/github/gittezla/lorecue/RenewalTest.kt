@@ -95,7 +95,7 @@ class RenewalTest {
         assertEquals("Sample v1", store.loadLocal("k")?.title)
 
         // The new text is ready and is not fetched a second time
-        store.close("k")
+        store.close()
         assertEquals("Sample v2", store.open("k")?.title)
         assertEquals(2, asked.count { it == "/v1/books/k/text" })
         chat.ask("k", "Who is Poole?", 1)

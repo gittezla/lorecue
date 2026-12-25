@@ -5,6 +5,7 @@ import io.github.gittezla.lorecue.core.AuthException
 import io.github.gittezla.lorecue.core.Backup
 import io.github.gittezla.lorecue.core.BackupBook
 import io.github.gittezla.lorecue.core.BackupRules
+import io.github.gittezla.lorecue.core.Ids
 import io.github.gittezla.lorecue.core.ReadMark
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,7 +37,7 @@ object BackupJson {
     fun parse(o: JSONObject): Backup {
         val books = o.optJSONObject("books") ?: JSONObject()
         return Backup(
-            books.keys().asSequence().filter { KEY.matches(it) }.mapNotNull { key ->
+            books.keys().asSequence().filter { Ids.ok(it) }.mapNotNull { key ->
                 books.optJSONObject(key)?.let { b ->
                     key to BackupBook(b.optJSONObject("position")?.let { mark(it) }, objects(b.optJSONArray("bookmarks")).mapNotNull { mark(it) }, BookChat.fromJson(b.optJSONArray("questions")))
                 }
@@ -55,9 +56,6 @@ object BackupJson {
         o.optInt("sentence", -1).takeIf { it >= 0 }?.let { ReadMark(it, o.optLong("at"), o.optDouble("time", -1.0), o.optString("words")) }
 
     private fun objects(a: JSONArray?): List<JSONObject> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }
-
-    /** The key of a text. It becomes a file name too, so nothing else is accepted. */
-    internal val KEY = Regex("[0-9A-Za-z_-]{1,80}")
 }
 
 /**
@@ -76,6 +74,8 @@ class ServerBackup(
     private val send: (String) -> Unit,
     private val notify: (() -> Unit) -> Unit = { it() },
     private val now: () -> Long = System::currentTimeMillis,
+    /** Does the reading data on the phone belong to the account that is signed in? Otherwise nothing goes up and nothing comes down. */
+    private val sameAccount: () -> Boolean = { true },
 ) {
     enum class Result {
         SAVED, UNCHANGED,
@@ -86,6 +86,9 @@ class ServerBackup(
         /** The server holds a backup that is missing here. Nothing is uploaded until the user has answered. */
         OFFER,
         OFFLINE, TOO_LARGE, FAILED,
+
+        /** The phone still holds the data of another account. */
+        OTHER_ACCOUNT,
     }
 
     /** The backup the user has not decided about yet. */
@@ -115,9 +118,12 @@ class ServerBackup(
 
     /** Backs up now. */
     @Synchronized
-    fun run(): Result {
+    fun run(): Result = run(always = false)
+
+    /** With [always] it looks at the server even if nothing has changed here. */
+    private fun run(always: Boolean): Result {
         val result = try {
-            attempt()
+            attempt(always)
         } catch (_: AuthException) {
             Result.OFFLINE
         } catch (_: ApiException) {
@@ -131,17 +137,18 @@ class ServerBackup(
         return result
     }
 
-    private fun attempt(): Result {
+    private fun attempt(always: Boolean): Result {
+        if (!sameAccount()) return Result.OTHER_ACCOUNT
         val here = store.backup()
-        val data = BackupJson.format(here)
-        val hash = BackupJson.hash(data)
-        return when (BackupRules.next(prefs.backupAnswered, here, hash != prefs.backupHash)) {
+        val hash = BackupJson.hash(BackupJson.format(here))
+        val changed = hash != prefs.backupHash
+        return when (BackupRules.next(prefs.backupAnswered, here, changed || always)) {
             BackupRules.Step.LOOK -> {
                 if (offer == null) {
                     val saved = saved()
                     if (saved == null || !BackupRules.adds(here, saved)) {
                         prefs.backupAnswered = true
-                        return attempt()
+                        return attempt(always)
                     }
                     offer = saved
                     changed()
@@ -150,9 +157,17 @@ class ServerBackup(
             }
             BackupRules.Step.NOTHING -> if (here.empty) Result.EMPTY else Result.UNCHANGED
             BackupRules.Step.SEND -> {
+                val there = saved()
+                if (!changed && there != null && !BackupRules.adds(there, here)) return Result.UNCHANGED
+                // The server keeps one version for all phones of the account. If another one was the last, both together go up
+                val shared = there != null && BackupJson.hash(BackupJson.format(there)) != prefs.backupThere && BackupRules.adds(here, there)
+                val data = BackupJson.format(if (shared) BackupRules.merge(here, there) else here)
                 val body = JSONObject().put("device", prefs.deviceId).put("data", data).toString()
                 if (body.toByteArray().size > MAX_BYTES) return Result.TOO_LARGE
+                // Somebody else may have signed in since this was put together
+                if (!sameAccount()) return Result.OTHER_ACCOUNT
                 send(body)
+                prefs.backupThere = if (shared) "" else hash
                 prefs.backupHash = hash
                 prefs.backupAt = now()
                 changed()
@@ -161,19 +176,31 @@ class ServerBackup(
         }
     }
 
-    /** The latest version on the server, null without one. Failures come as exceptions. */
-    fun saved(): Backup? = fetch()?.let { JSONObject(it).optJSONObject("data") }?.let { BackupJson.parse(it) }?.takeIf { !it.empty }
+    /**
+     * The latest version on the server, null without one. Failures come as exceptions, and so does an answer that this
+     * version of the app cannot read. Taken for "no backup", it would be replaced.
+     */
+    fun saved(): Backup? {
+        val data = JSONObject(fetch() ?: return null).getJSONObject("data")
+        check(data.optInt("format", BackupJson.FORMAT) <= BackupJson.FORMAT) { "The backup comes from a newer version of the app" }
+        return BackupJson.parse(data).takeIf { !it.empty }
+    }
 
     /** Adds what the backup has more of. That also answers the offer. */
     @Synchronized
     fun restore(saved: Backup) {
+        check(sameAccount()) { "The data on the phone belongs to another account" }
         store.restore(saved)
         answered()
     }
 
-    /** The user does not want the backup: from now on the state of this phone is backed up. */
+    /** The user does not want the backup: from now on the state of this phone is backed up in its place. */
     @Synchronized
-    fun decline() = answered()
+    fun decline() {
+        val declined = offer
+        answered()
+        if (declined != null) prefs.backupThere = BackupJson.hash(BackupJson.format(declined))
+    }
 
     private fun answered() {
         prefs.backupAnswered = true
@@ -182,14 +209,25 @@ class ServerBackup(
         changed()
     }
 
-    /** After signing out, or with another server: whether there is a backup has to be checked again. */
+    /**
+     * After signing out, or with another server: whether there is a backup has to be checked again. [change] switches the
+     * server in the same moment, so that no backup goes to the new one before somebody has looked at what it holds.
+     */
     @Synchronized
-    fun reset() {
+    fun reset(change: () -> Unit = {}) {
         prefs.clearBackup()
         failedAt = 0
         offer = null
+        change()
         changed()
     }
+
+    /**
+     * Backs up before everything is deleted here. Another phone may have replaced the backup since, so this looks at the
+     * server even if nothing has changed. If that does not work, what is here counts as [unsaved].
+     */
+    @Synchronized
+    fun secure(): Result = run(always = true).also { if (it in WAIT_AFTER) prefs.backupHash = "" }
 
     private companion object {
         const val MAX_BYTES = 5_000_000
