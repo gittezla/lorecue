@@ -251,16 +251,13 @@ class PlaybackService : MediaLibraryService() {
     /** [foreground] is waiting for its turn. */
     private var foregroundDue = false
 
-    private val foreground = object : Runnable {
-        /** The plain notification is up, and the service waits for something to play. */
-        private var placeholder = false
+    /** The plain notification is up, and the service waits for something to play. */
+    private var placeholder = false
 
+    private val foreground = object : Runnable {
         override fun run() {
             foregroundDue = false
-            if (exo.isPlaying) {
-                placeholder = false
-                return
-            }
+            if (exo.isPlaying) return
             if (!placeholder) {
                 if (inForeground()) return
                 placeholder = true
@@ -272,6 +269,12 @@ class PlaybackService : MediaLibraryService() {
                 return
             }
             placeholder = false
+            if (loaded) {
+                // Paused again before it began. The book stays, with the usual notification
+                stopForeground(STOP_FOREGROUND_DETACH)
+                triggerNotificationUpdate()
+                return
+            }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -303,7 +306,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!exo.playWhenReady || exo.mediaItemCount == 0) stopSelf()
+        // While something is starting, Android still waits for the notification
+        if (foregroundDue || wantsToPlay || loading > 0) return
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -523,6 +528,8 @@ class PlaybackService : MediaLibraryService() {
             val b = book ?: return
             main.removeCallbacks(tick)
             if (isPlaying) {
+                // From here on the notification is the one of Media3
+                placeholder = false
                 lorecue.playingItem = b.id
                 keep { lorecue.recorder.onPlay(b.id, position()) }
                 main.postDelayed(tick, TICK_MS)

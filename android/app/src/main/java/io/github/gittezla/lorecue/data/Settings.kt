@@ -125,6 +125,9 @@ class Prefs(context: Context) {
         get() = sp.getString("backupThere", null) ?: backupHash
         set(value) = sp.edit { putString("backupThere", value) }
 
+    /** Has this version of the app looked at the backup on the server yet? */
+    val backupChecked: Boolean get() = sp.contains("backupThere")
+
     var backupAnswered: Boolean
         get() = sp.getBoolean("backupAnswered", false)
         set(value) = sp.edit { putBoolean("backupAnswered", value) }

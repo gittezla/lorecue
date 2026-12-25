@@ -77,7 +77,8 @@ class LoreApi(private val baseUrl: () -> String, private val abs: AbsApi) {
     fun backup(): String? = try {
         text(abs.http, request("/v1/backup"))
     } catch (e: ApiException) {
-        if (e.code == 404) null else throw e
+        // A proxy says 404 too while the server restarts, and that is no answer
+        if (e.code == 404 && e.reason == "not_found") null else throw e
     }
 
     fun sendBackup(body: String) {

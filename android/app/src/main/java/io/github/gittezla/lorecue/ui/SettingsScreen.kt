@@ -178,7 +178,7 @@ internal class SettingsScreen(host: Shell) : Screen(host) {
             .show()
     }
 
-    private fun backUp() = host.background({ lorecue.backup.run() }) { result ->
+    private fun backUp() = host.background({ lorecue.backup.secure() }) { result ->
         host.toast(
             when (result) {
                 ServerBackup.Result.SAVED -> R.string.backup_saved

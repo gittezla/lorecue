@@ -368,4 +368,24 @@ class BackupTest {
         assertEquals(Result.SAVED, backup.run())
         assertEquals(listOf(5), checkNotNull(backup.saved()).books.getValue("e-9").marks.map { it.sentence })
     }
+
+    /** The server has lost the backup, or an older app on another phone replaced it. "Back up now" notices that, and so does an update. */
+    @Test
+    fun aMissingBackupIsNoticed() {
+        store.toggleBookmark("e-9", 4)
+        assertEquals(Result.SAVED, backup.run())
+        assertEquals(Result.UNCHANGED, backup.secure())
+        assertEquals(1, sent)
+        server = null
+        assertEquals(Result.SAVED, backup.secure())
+
+        onServer(good)
+        context.getSharedPreferences("settings", 0).edit().remove("backupThere").commit()
+        assertEquals(Result.SAVED, backup.run())
+        assertEquals(setOf("e-1", "e-2", "e-9"), checkNotNull(backup.saved()).books.keys)
+        // Looking once is enough
+        val before = asked
+        assertEquals(Result.UNCHANGED, backup.run())
+        assertEquals(before, asked)
+    }
 }

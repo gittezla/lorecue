@@ -67,4 +67,29 @@ class StorageTest {
         TokenVault(app).save(tokens)
         assertEquals(tokens, TokenVault(app).load())
     }
+
+    /** A full phone. The backup was not restored, so nothing says that it was, and it is offered again. */
+    @Test
+    fun aFailedRestoreIsNoSuccess() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val full = object : android.content.ContextWrapper(app) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences {
+                val real = super.getSharedPreferences(name, mode)
+                return object : android.content.SharedPreferences by real {
+                    override fun edit(): android.content.SharedPreferences.Editor {
+                        val e = real.edit()
+                        return object : android.content.SharedPreferences.Editor by e {
+                            override fun putString(key: String?, value: String?) = apply { e.putString(key, value) }
+                            override fun remove(key: String?) = apply { e.remove(key) }
+                            override fun commit(): Boolean { e.commit(); return false }
+                        }
+                    }
+                }
+            }
+        }
+        val store = io.github.gittezla.lorecue.data.ReadStore(full, { "" }, { ByteArray(0) })
+        val book = io.github.gittezla.lorecue.core.BackupBook(io.github.gittezla.lorecue.core.ReadMark(80, 500))
+        org.junit.Assert.assertThrows(io.github.gittezla.lorecue.data.StorageFull::class.java) { store.restore(io.github.gittezla.lorecue.core.Backup(mapOf("e-1" to book))) }
+    }
 }

@@ -338,4 +338,18 @@ class AbsApiTest {
         asking.join()
         assertTrue(said, "butler" in said)
     }
+
+    /** Only the Lorecue server itself can say that there is no backup. A proxy says 404 as well while the server restarts. */
+    @Test
+    fun aProxyDoesNotSayThatThereIsNoBackup() {
+        signInAs("u1")
+        var body = "<html>Not found</html>"
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = json(body, 404)
+        }
+        val lore = LoreApi({ url().trimEnd('/') }, api)
+        assertThrows(ApiException::class.java) { lore.backup() }
+        body = """{"error":"not_found","message":"There is no backup yet."}"""
+        assertNull(lore.backup())
+    }
 }

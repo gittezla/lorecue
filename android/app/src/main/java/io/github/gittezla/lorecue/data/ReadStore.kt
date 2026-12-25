@@ -653,7 +653,8 @@ class ReadStore(
 
     private fun own(key: String) = BackupBook(position(key), bookmarks(key), BookChat.parse(chat(key)))
 
-    private fun writePlaces(key: String, book: BackupBook) = sp.edit(commit = true) {
+    /** Fails with [StorageFull] if it would be gone after a restart. */
+    private fun writePlaces(key: String, book: BackupBook) = sp.change {
         book.position?.let { putString("pos.$key", json(it).toString()) }
         if (book.marks.isNotEmpty()) putString("marks.$key", JSONArray().apply { book.marks.forEach { put(json(it)) } }.toString())
     }

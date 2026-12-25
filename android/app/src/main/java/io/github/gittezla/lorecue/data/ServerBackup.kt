@@ -142,7 +142,7 @@ class ServerBackup(
         val here = store.backup()
         val hash = BackupJson.hash(BackupJson.format(here))
         val changed = hash != prefs.backupHash
-        return when (BackupRules.next(prefs.backupAnswered, here, changed || always)) {
+        return when (BackupRules.next(prefs.backupAnswered, here, changed || always || !prefs.backupChecked)) {
             BackupRules.Step.LOOK -> {
                 if (offer == null) {
                     val saved = saved()
@@ -158,7 +158,10 @@ class ServerBackup(
             BackupRules.Step.NOTHING -> if (here.empty) Result.EMPTY else Result.UNCHANGED
             BackupRules.Step.SEND -> {
                 val there = saved()
-                if (!changed && there != null && !BackupRules.adds(there, here)) return Result.UNCHANGED
+                if (!changed && there != null && !BackupRules.adds(there, here)) {
+                    prefs.backupThere = if (BackupJson.hash(BackupJson.format(there)) == hash) hash else ""
+                    return Result.UNCHANGED
+                }
                 // The server keeps one version for all phones of the account. If another one was the last, both together go up
                 val shared = there != null && BackupJson.hash(BackupJson.format(there)) != prefs.backupThere && BackupRules.adds(here, there)
                 val data = BackupJson.format(if (shared) BackupRules.merge(here, there) else here)
@@ -223,7 +226,7 @@ class ServerBackup(
     }
 
     /**
-     * Backs up before everything is deleted here. Another phone may have replaced the backup since, so this looks at the
+     * Backs up when the user asks for it, and before everything is deleted here. Another phone may have replaced the backup since, so this looks at the
      * server even if nothing has changed. If that does not work, what is here counts as [unsaved].
      */
     @Synchronized

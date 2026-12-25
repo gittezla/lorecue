@@ -473,4 +473,24 @@ class CarServiceTest {
         assertEquals(2600.0, lorecue.db.progress("one")!!.time, 0.5)
         assertEquals("one", s.book?.id)
     }
+
+    /** Play at the headset, and pause again before anything was heard. The book stays in the player. */
+    @Test
+    fun pausingWhileItStartsKeepsTheBook() {
+        val s = loaded()
+        fun flag(name: String) = field(name)
+        // The plain notification is up already
+        flag("placeholder").setBoolean(s, true)
+        (flag("foreground").get(s) as Runnable).run()
+        assertTrue(!shadowOf(s).isStoppedBySelf)
+        assertEquals("one", s.book?.id)
+        assertEquals(false, flag("placeholder").getBoolean(s))
+        // The app is swiped away while something is starting. Android still waits for the notification then
+        flag("foregroundDue").setBoolean(s, true)
+        s.onTaskRemoved(null)
+        assertTrue(!shadowOf(s).isStoppedBySelf)
+        flag("foregroundDue").setBoolean(s, false)
+        s.onTaskRemoved(null)
+        assertTrue(shadowOf(s).isStoppedBySelf)
+    }
 }

@@ -243,7 +243,7 @@ The calls between app and server are described in [docs/api.md](docs/api.md).
 
 ## State of the project
 
-This is version 0.7.3 and it is new. Lorecue comes from an app I made for myself and use with my own library. For this
+This is version 0.7.4 and it is new. Lorecue comes from an app I made for myself and use with my own library. For this
 version the design, the server and the setup were made anew, so expect rough edges.
 
 App and server have automated tests. One real book has been read through OpenRouter so far. The direct calls to OpenAI and
