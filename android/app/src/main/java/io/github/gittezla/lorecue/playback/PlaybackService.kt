@@ -307,7 +307,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // While something is starting, Android still waits for the notification
-        if (foregroundDue || wantsToPlay || loading > 0) return
+        // The player still wants to play after its book was taken away, but an empty one has nothing left to do
+        if (foregroundDue || starting || loading > 0 || exo.playWhenReady && exo.mediaItemCount > 0) return
         stopSelf()
     }
 

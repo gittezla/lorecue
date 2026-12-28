@@ -298,7 +298,9 @@ class Lorecue private constructor(val app: Context) {
         sync.alone {
             synchronized(storing) {
                 round++
+                recorder.forget()
                 db.wipe()
+                engine.reset()
                 covers.clear()
                 libraries = emptyList()
             }
@@ -385,6 +387,7 @@ class Covers(private val lorecue: Lorecue) {
 
     fun clear() {
         memory.evictAll()
+        synchronized(missing) { missing.clear() }
         dir.listFiles()?.forEach { it.delete() }
     }
 }

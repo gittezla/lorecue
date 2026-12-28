@@ -113,6 +113,18 @@ class Recorder(
         open?.let { store.saveSession(it.copy(closed = true)) }
     }
 
+    /** The account has left the phone. Listening time that never reached the database is not that of the next one. */
+    @Synchronized
+    fun forget() {
+        session = null
+        savedSession = null
+        playingSince = 0
+        lastPauseNote = null
+        heardItem = null
+        unwritten = null
+        unsaved.clear()
+    }
+
     private fun save(itemId: String, time: Double, duration: Double, stillPlaying: Boolean) {
         val now = wall()
         unwritten = itemId

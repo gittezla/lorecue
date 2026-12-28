@@ -334,6 +334,8 @@ internal class ReaderScreen(
 
     override fun onHide() {
         setBrightness(-1)
+        // Every page notes the position without waiting for the storage. Here it shows whether that arrived
+        lorecue.io.execute { if (!store.flush()) host.post { host.toast(R.string.reading_not_saved) } }
         lorecue.backupSoon()
     }
 
@@ -857,7 +859,11 @@ internal class ReaderScreen(
         val set = store.toggleBookmark(key, sentence)
         marks = store.bookmarks(key).map { it.sentence }.toSet()
         pageView.bookmarks = marks
-        host.toast(if (set) R.string.bookmark_is_set else R.string.bookmark_is_removed)
+        // Waiting for the storage must not hold up turning pages
+        Thread({
+            val kept = store.flush()
+            host.post { host.toast(if (!kept) R.string.reading_not_saved else if (set) R.string.bookmark_is_set else R.string.bookmark_is_removed) }
+        }, "lorecue-reader").start()
         renderBars()
     }
 

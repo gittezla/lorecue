@@ -1,5 +1,6 @@
 package io.github.gittezla.lorecue.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
@@ -547,7 +548,10 @@ class ReadStore(
         val mine = own(key)
         val old = if (changed && !mine.empty) read(key) else null
         // First the wording from the old text. If it breaks off after that, the second attempt still finds the right place
-        if (old != null) writePlaces(key, TextMove.worded(old, mine))
+        if (old != null) {
+            setJump(key, TextMove.worded(old, jump(key)))
+            write(key, TextMove.worded(old, mine))
+        }
         replace(file(key)) { tmp -> GZIPOutputStream(tmp.outputStream()).use { it.write(json) } }
         if (changed && !mine.empty) {
             setJump(key, TextMove.moved(old, new, jump(key)))
@@ -582,11 +586,18 @@ class ReadStore(
 
     /** The way back and the limit after a jump in the reader. */
     fun jump(key: String): ReadJump = runCatching {
-        JSONObject(sp.getString("jump.$key", null) ?: return ReadJump.NONE).let { ReadJump(it.getInt("back"), it.getInt("limit"), it.getInt("turns")) }
+        JSONObject(sp.getString("jump.$key", null) ?: return ReadJump.NONE).let { ReadJump(it.getInt("back"), it.getInt("limit"), it.getInt("turns"), it.optString("backWords"), it.optString("limitWords")) }
     }.getOrDefault(ReadJump.NONE)
 
     fun setJump(key: String, jump: ReadJump) = sp.edit {
-        if (jump.open) putString("jump.$key", JSONObject().put("back", jump.back).put("limit", jump.limit).put("turns", jump.turns).toString()) else remove("jump.$key")
+        if (!jump.open) {
+            remove("jump.$key")
+            return@edit
+        }
+        val o = JSONObject().put("back", jump.back).put("limit", jump.limit).put("turns", jump.turns)
+        if (jump.backWords.isNotEmpty()) o.put("backWords", jump.backWords)
+        if (jump.limitWords.isNotEmpty()) o.put("limitWords", jump.limitWords)
+        putString("jump.$key", o.toString())
     }
 
     /** Audio time of an audiobook's reading position if it was read somewhere else after the last listening, else null. */
@@ -607,6 +618,13 @@ class ReadStore(
         set
     }
 
+    /**
+     * Has everything reached the phone? Writes what did not fit the first time. Until then it is only in memory and would be
+     * gone when the app is closed. Blocks.
+     */
+    @SuppressLint("ApplySharedPref", "UseKtx")
+    fun flush(): Boolean = sp.edit().commit()
+
     // ---- Questions about the book ----
 
     private fun chatFile(key: String) = File(dir, key + CHAT_FILE)
@@ -624,7 +642,8 @@ class ReadStore(
      */
     internal fun appendTurn(key: String, turn: ChatTurn, kept: Int, asked: Int): Boolean = synchronized(texts) {
         if (asked != generation) return false
-        setChat(key, BookChat.format((BookChat.parse(chat(key)) + turn).takeLast(kept)))
+        val said = if (turn.words.isEmpty()) turn.copy(words = wordsAt(key, turn.until)) else turn
+        setChat(key, BookChat.format((BookChat.parse(chat(key)) + said).takeLast(kept)))
         true
     }
 

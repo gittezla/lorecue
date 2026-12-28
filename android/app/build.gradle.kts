@@ -16,8 +16,8 @@ android {
         applicationId = "io.github.gittezla.lorecue"
         minSdk = 28
         targetSdk = 37
-        versionCode = 11
-        versionName = "0.7.4"
+        versionCode = 12
+        versionName = "0.7.5"
     }
 
     signingConfigs {
@@ -54,6 +54,13 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // Temporary files go to the build folder. /tmp often lives in memory, and the download tests need free space
+            val temp = layout.buildDirectory.dir("tmp/tests").get().asFile
+            it.systemProperty("java.io.tmpdir", temp.path)
+            it.doFirst {
+                temp.deleteRecursively()
+                temp.mkdirs()
+            }
             // Robolectric needs access to JDK internals
             it.jvmArgs(
                 "-Xmx1536m",

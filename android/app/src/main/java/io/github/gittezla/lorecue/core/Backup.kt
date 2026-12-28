@@ -3,8 +3,10 @@ package io.github.gittezla.lorecue.core
 /**
  * An answered question. [until] is how much of the book was known when it was asked, the number of sentences. The answer
  * may contain all of that, so it is only shown where at least as much is known. [chapter] is the one the server named.
+ * [words] is the wording at [until], so that the limit is still right in another version of the text ([TextMove]). Empty if
+ * it is not known.
  */
-data class ChatTurn(val question: String, val answer: String, val until: Int, val chapter: String, val at: Long)
+data class ChatTurn(val question: String, val answer: String, val until: Int, val chapter: String, val at: Long, val words: String = "")
 
 /** What the user created for a text: reading position, bookmarks and the questions asked. */
 data class BackupBook(val position: ReadMark? = null, val marks: List<ReadMark> = emptyList(), val turns: List<ChatTurn> = emptyList()) {

@@ -51,6 +51,7 @@
     <string name="sign_in_too_often">Too many attempts. Wait a few minutes and try again.</string>
     <string name="sign_in_old_server">This Audiobookshelf version is too old. Lorecue needs version 2.26 or newer.</string>
     <string name="sign_in_no_space">There is not enough free space on this phone to keep you signed in.</string>
+    <string name="sign_in_key_store">The secure storage of this phone does not work right now. Restart the phone and sign in again.</string>
     <string name="sign_in_refused">The server did not accept the sign in.</string>
     <string name="other_account_title">Switch to another account?</string>
     <string name="other_account_text">If you go on, everything of the previous account is deleted from this phone.</string>
@@ -97,6 +98,7 @@
     <string name="continue_title">Continue</string>
     <string name="continue_remove">Remove from Continue</string>
     <string name="continue_removed">Removed from Continue. Your position stays, and the book is back once you go on with it.</string>
+    <string name="continue_removed_for_now">There is not enough free space on this phone. The book only stays out of Continue until the app is closed.</string>
     <string name="continue_listening">Continue listening</string>
     <string name="all_books">All books</string>
     <string name="series">Series</string>
@@ -329,6 +331,8 @@
     <string name="play_unreachable">The server cannot be reached. Downloaded books still play.</string>
     <string name="play_stopped">Playback stopped (%1$s).</string>
     <string name="play_not_saved">Your position could not be saved on this phone. Check the free space.</string>
+    <string name="moved_without_history">Your position is set, but there was not enough free space to keep the old one in the history.</string>
+    <string name="answer_not_saved">Your answer could not be saved on this phone. Check the free space and try again.</string>
     <string name="play_starting">Starting the audiobook</string>
     <string name="play_load_failed">The book could not be loaded. Check the connection and try again.</string>
     <string name="play_first_time">The first time, this book needs a connection to your server.</string>
@@ -371,6 +375,7 @@
     <string name="bookmark_remove">Remove the bookmark</string>
     <string name="bookmark_is_set">Bookmark set</string>
     <string name="bookmark_is_removed">Bookmark removed</string>
+    <string name="reading_not_saved">There is not enough free space on this phone. Your place, bookmarks and reading settings only last until the app is closed.</string>
     <string name="search_text">Search in the text</string>
     <string name="search_text_hint">Searches the part you have read. Type at least two letters.</string>
     <string name="search_text_nothing">Nothing found in the part you have read.</string>

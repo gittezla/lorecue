@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.5
+
+More of the same care as in 0.7.4, found while going through the app a second time.
+
+- If the app is closed in the middle of taking over a new version of a text, your place, the spoiler limit and the answers to your questions still end up at the right sentences. The same goes for answers from a backup
+- The app only says that a place or a bookmark is set once it is stored on the phone. A notice such as "Undo" stays until your answer is stored
+- Bookmarks and answers you deleted do not come back after the connection broke during a backup, or after restoring one
+- Nothing the app remembers about one account is carried over to the next. That includes notifications
+- A short problem with the secure storage of the phone no longer costs you the sign-in, and the app says so if it lasts
+- After a book was removed during playback, swiping the app away ends the player
+
 ## 0.7.4
 
 This version is about keeping your data safe when something goes wrong.

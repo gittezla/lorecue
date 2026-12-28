@@ -23,7 +23,13 @@ object TestKeyStore {
     /** The keys are still there but cannot be used any more, as it happens after some system updates. */
     fun spoil() = keys.keys.toList().forEach { keys[it] = SecretKeySpec(ByteArray(5), "AES") }
 
+    /** So many uses of the key fail before it works again. */
+    var failures = 0
+
+    fun key(): SecretKey? = keys.values.singleOrNull()
+
     fun install() {
+        failures = 0
         // Tests for several Android versions run in the same process, each with its own copy of these classes
         Security.removeProvider("AndroidKeyStore")
         Security.addProvider(object : Provider("AndroidKeyStore", 1.0, "test") {
@@ -46,7 +52,14 @@ object TestKeyStore {
     }
 
     class Store : KeyStoreSpi() {
-        override fun engineGetKey(alias: String, password: CharArray?): Key? = keys[alias]
+        override fun engineGetKey(alias: String, password: CharArray?): Key? {
+            if (failures > 0) {
+                failures--
+                throw java.security.UnrecoverableKeyException("busy")
+            }
+            return keys[alias]
+        }
+
         override fun engineLoad(stream: InputStream?, password: CharArray?) = Unit
         override fun engineLoad(param: java.security.KeyStore.LoadStoreParameter?) = Unit
         override fun engineContainsAlias(alias: String) = alias in keys

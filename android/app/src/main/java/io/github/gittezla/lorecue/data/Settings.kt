@@ -88,7 +88,9 @@ class Prefs(context: Context) {
     val setAside: Map<String, Long>
         get() = sp.all.entries.filter { it.key.startsWith(ASIDE) }.associate { it.key.removePrefix(ASIDE) to (it.value as? Long ?: 0L) }
 
-    fun setAside(itemId: String, at: Long) = sp.edit { putLong(ASIDE + itemId, at) }
+    /** false if the book would be back in "Continue" after a restart. */
+    @SuppressLint("UseKtx")
+    fun setAside(itemId: String, at: Long): Boolean = sp.edit().putLong(ASIDE + itemId, at).commit()
 
     var libraryLoadedAt: Long
         get() = sp.getLong("libraryLoadedAt", 0)
@@ -125,6 +127,11 @@ class Prefs(context: Context) {
         get() = sp.getString("backupThere", null) ?: backupHash
         set(value) = sp.edit { putString("backupThere", value) }
 
+    /** Checksum of the phone's own data as it was last sent. It may have arrived even if the answer was lost. */
+    var backupSending: String
+        get() = sp.getString("backupSending", "").orEmpty()
+        set(value) = sp.edit(commit = true) { putString("backupSending", value) }
+
     /** Has this version of the app looked at the backup on the server yet? */
     val backupChecked: Boolean get() = sp.contains("backupThere")
 
@@ -136,6 +143,7 @@ class Prefs(context: Context) {
         remove("backupAt")
         remove("backupHash")
         remove("backupThere")
+        remove("backupSending")
         remove("backupAnswered")
     }
 
@@ -165,6 +173,9 @@ class Prefs(context: Context) {
 
 /** Something could not be stored because there is no room left on the phone. */
 class StorageFull : IOException("The storage of the phone is full")
+
+/** The key store of the phone does not encrypt. */
+class KeyStoreTrouble(cause: Exception) : IOException("The key store of the phone does not work", cause)
 
 /** Changes settings and waits until they are stored. The usual way does not tell when that fails. */
 @SuppressLint("UseKtx")
@@ -202,30 +213,21 @@ class TokenVault(context: Context) : TokenStore {
     private fun seal(name: String, value: JSONObject?) {
         if (value == null) return sp.change { remove(name) }
         val plain = value.toString().toByteArray(Charsets.UTF_8)
-        val packed = try {
-            encrypt(plain)
-        } catch (_: GeneralSecurityException) {
-            encryptAnew(plain)
-        } catch (_: ProviderException) {
-            encryptAnew(plain)
-        }
+        // Often the second try already works. After that the key is of no use any more, which happens after some system
+        // updates, and a new one replaces it. What it protected are the tokens that are being replaced right now
+        val packed = attempt(plain).getOrNull() ?: attempt(plain).getOrNull() ?: attempt(plain, anew = true).getOrThrow()
         sp.change { putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)) }
     }
 
-    private fun encrypt(plain: ByteArray): ByteArray {
+    private fun attempt(plain: ByteArray, anew: Boolean = false): Result<ByteArray> = try {
+        if (anew) KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
         val cipher = Cipher.getInstance(TRANSFORM)
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        return cipher.iv + cipher.doFinal(plain)
-    }
-
-    /** The key is there but of no use any more, which happens after some system updates. What it protected is lost anyway. */
-    private fun encryptAnew(plain: ByteArray): ByteArray = try {
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
-        encrypt(plain)
+        Result.success(cipher.iv + cipher.doFinal(plain))
     } catch (e: GeneralSecurityException) {
-        throw IOException("The key store of the phone does not work", e)
+        Result.failure(KeyStoreTrouble(e))
     } catch (e: ProviderException) {
-        throw IOException("The key store of the phone does not work", e)
+        Result.failure(KeyStoreTrouble(e))
     }
 
     private fun key(): SecretKey {

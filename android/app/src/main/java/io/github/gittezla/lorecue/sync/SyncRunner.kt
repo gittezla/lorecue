@@ -153,7 +153,16 @@ class SyncRunner(
 
     /** The account changed. Notices of the old one go, and whoever shows the state of the sync hears about it. */
     fun accountChanged() {
-        main.post { notices.clear() }
+        main.post {
+            notices.clear()
+            lastItemCheck.clear()
+            // Notifications name books of the old account
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java)
+                nm.activeNotifications.filter { it.notification.channelId == CHANNEL }.forEach { nm.cancel(it.id) }
+            }
+        }
+        lastFailAt = 0
         io.execute {
             status = Status(State.NEVER, 0, 0)
             publish(State.NEVER, pendingCount())
@@ -286,22 +295,22 @@ class SyncRunner(
         for (c in open) if (notices.none { it is SyncEvent.Conflict && it.itemId == c.itemId }) notices += SyncEvent.Conflict(c.itemId, c.phoneTime, c.server)
     }
 
-    /** The answer to a conflict: go on with the phone's position. Main thread. */
-    fun keepPhone(e: SyncEvent.Conflict) {
-        // With a full storage the question stays open and comes back
-        if (!settle(e.itemId, e.server)) return
+    /** The answer to a conflict: go on with the phone's position. false with a full storage, the question stays open then. Main thread. */
+    fun keepPhone(e: SyncEvent.Conflict): Boolean {
+        if (!settle(e.itemId, e.server)) return false
         notices.remove(e)
         request(SyncReason.ANSWERED)
+        return true
     }
 
     /**
      * The answer to a conflict or a hint: go on at the server's position. [move] sets it on the phone and says whether
-     * that worked. Main thread.
+     * that worked. false if [move] worked but the answer could not be stored, null if [move] did not work. Main thread.
      */
-    fun takeServer(itemId: String, server: ServerProgress, move: () -> Boolean) {
+    fun takeServer(itemId: String, server: ServerProgress, move: () -> Boolean): Boolean? {
         // Move first. A sync in between would send the old position otherwise
-        if (!move()) return
-        if (settle(itemId, server)) request(SyncReason.ANSWERED)
+        if (!move()) return null
+        return settle(itemId, server).also { if (it) request(SyncReason.ANSWERED) }
     }
 
     private fun settle(itemId: String, server: ServerProgress) = runCatching { engine.settle(itemId, server) }

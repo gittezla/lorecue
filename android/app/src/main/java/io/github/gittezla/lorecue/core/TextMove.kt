@@ -13,8 +13,12 @@ object TextMove {
     /** A single sentence has to be at least this long to count as the same one without its neighbours. */
     private const val ALONE = 12
 
-    /** The wording from a sentence on, empty outside the text. */
+    /** Stands for the wording behind the last sentence, where the whole book is known. No text contains this character. */
+    private const val END = "\u0003"
+
+    /** The wording from a sentence on, [END] right behind the last one and empty outside the text. */
     fun words(book: ReadBook, sentence: Int): String {
+        if (sentence == book.sentences.size) return END
         if (sentence !in book.sentences.indices) return ""
         val out = StringBuilder()
         var i = sentence
@@ -32,6 +36,7 @@ object TextMove {
     fun find(book: ReadBook, mark: ReadMark): Int {
         val last = (book.sentences.size - 1).coerceAtLeast(0)
         val words = mark.words
+        if (words == END) return book.sentences.size
         if (words.isNotEmpty()) {
             if (words(book, mark.sentence) == words) return mark.sentence
             var same = -1
@@ -52,11 +57,21 @@ object TextMove {
         return mark.sentence.coerceIn(0, last)
     }
 
-    /** Reading position and bookmarks with their wording from [book] where it is still missing. */
+    /** Reading position, bookmarks and questions with their wording from [book] where it is still missing. */
     fun worded(book: ReadBook, data: BackupBook): BackupBook {
         fun add(m: ReadMark) = if (m.words.isEmpty()) m.copy(words = words(book, m.sentence)) else m
-        return data.copy(position = data.position?.let(::add), marks = data.marks.map(::add))
+        return data.copy(
+            position = data.position?.let(::add),
+            marks = data.marks.map(::add),
+            turns = data.turns.map { t -> if (t.words.isEmpty()) t.copy(words = words(book, t.until.coerceAtMost(book.sentences.size))) else t },
+        )
     }
+
+    /** The same for the way back after a jump. */
+    fun worded(book: ReadBook, jump: ReadJump): ReadJump = if (!jump.open) jump else jump.copy(
+        backWords = jump.backWords.ifEmpty { words(book, jump.back) },
+        limitWords = jump.limitWords.ifEmpty { words(book, jump.limit) },
+    )
 
     /** [mark] in [book], with wording and audio time from there. */
     private fun moved(book: ReadBook, mark: ReadMark): ReadMark {
@@ -72,25 +87,26 @@ object TextMove {
         val known = if (old != null) worded(old, data) else data
         return BackupBook(
             position = known.position?.let {
-                // Behind the last sentence means that the book was read to the end
-                if (it.sentence == (old ?: new).sentences.size) it.copy(sentence = new.sentences.size) else moved(new, it)
+                // Behind the last sentence means that the book was read to the end. Without the wording only the number says so
+                moved(new, if (it.words.isEmpty() && it.sentence == new.sentences.size) it.copy(words = END) else it)
             },
             // Bookmarks carry no audio time; here it only helps to find them again
             marks = known.marks.map { m -> moved(new, m.copy(time = old?.timeFor(m.sentence) ?: -1.0)).copy(time = m.time) }.distinctBy { it.sentence }.sortedBy { it.sentence },
-            turns = data.turns.map { t ->
-                when {
-                    old == null -> t
-                    t.until >= old.sentences.size -> t.copy(until = new.sentences.size)
-                    else -> t.copy(until = find(new, ReadMark(t.until, 0, old.timeFor(t.until) ?: -1.0, words(old, t.until))))
-                }
+            turns = known.turns.map { t ->
+                // Behind the end there is nothing to wait for, so such an answer counts from the end on
+                if (t.words.isEmpty()) return@map t.copy(until = t.until.coerceAtMost(new.sentences.size))
+                val to = find(new, ReadMark(t.until, 0, old?.timeFor(t.until) ?: -1.0, t.words))
+                t.copy(until = to, words = words(new, to))
             },
         )
     }
 
     /** The same for the way back after a jump. */
     fun moved(old: ReadBook?, new: ReadBook, jump: ReadJump): ReadJump {
-        if (old == null || !jump.open) return jump
-        fun at(s: Int) = if (s < 0) s else find(new, ReadMark(s, 0, old.timeFor(s) ?: -1.0, words(old, s)))
-        return jump.copy(back = at(jump.back), limit = at(jump.limit))
+        if (!jump.open) return jump
+        val known = if (old != null) worded(old, jump) else jump
+        fun at(s: Int, words: String) = if (s < 0 || words.isEmpty()) s else find(new, ReadMark(s, 0, old?.timeFor(s) ?: -1.0, words))
+        // The wording belongs to the old numbers and is no longer needed
+        return ReadJump(at(jump.back, known.backWords), at(jump.limit, known.limitWords), jump.turns)
     }
 }

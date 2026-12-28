@@ -100,7 +100,7 @@ class ServerBackup(
     val savedAt: Long get() = prefs.backupAt
 
     /** The phone holds something that is not in the last backup. Signing out would delete it. */
-    val unsaved: Boolean get() = store.backup().let { !it.empty && BackupJson.hash(BackupJson.format(it)) != prefs.backupHash }
+    val unsaved: Boolean get() = store.backup().let { !it.empty && (BackupJson.hash(BackupJson.format(it)) != prefs.backupHash || !prefs.backupChecked) }
 
     private var failedAt = 0L
 
@@ -163,12 +163,16 @@ class ServerBackup(
                     return Result.UNCHANGED
                 }
                 // The server keeps one version for all phones of the account. If another one was the last, both together go up
-                val shared = there != null && BackupJson.hash(BackupJson.format(there)) != prefs.backupThere && BackupRules.adds(here, there)
+                val thereHash = there?.let { BackupJson.hash(BackupJson.format(it)) }.orEmpty()
+                // It did arrive last time, only the answer was lost. That has to hold even if this attempt fails again
+                if (there != null && thereHash == prefs.backupSending) prefs.backupThere = thereHash
+                val shared = there != null && thereHash != prefs.backupThere && BackupRules.adds(here, there)
                 val data = BackupJson.format(if (shared) BackupRules.merge(here, there) else here)
                 val body = JSONObject().put("device", prefs.deviceId).put("data", data).toString()
                 if (body.toByteArray().size > MAX_BYTES) return Result.TOO_LARGE
                 // Somebody else may have signed in since this was put together
                 if (!sameAccount()) return Result.OTHER_ACCOUNT
+                prefs.backupSending = if (shared) "" else hash
                 send(body)
                 prefs.backupThere = if (shared) "" else hash
                 prefs.backupHash = hash
@@ -195,6 +199,8 @@ class ServerBackup(
         check(sameAccount()) { "The data on the phone belongs to another account" }
         store.restore(saved)
         answered()
+        // All of it is here now too. What is deleted from now on must not come back as something of another phone
+        prefs.backupThere = BackupJson.hash(BackupJson.format(saved))
     }
 
     /** The user does not want the backup: from now on the state of this phone is backed up in its place. */
@@ -230,7 +236,13 @@ class ServerBackup(
      * server even if nothing has changed. If that does not work, what is here counts as [unsaved].
      */
     @Synchronized
-    fun secure(): Result = run(always = true).also { if (it in WAIT_AFTER) prefs.backupHash = "" }
+    fun secure(): Result = run(always = true).also {
+        if (it in WAIT_AFTER) {
+            // After an update the old checksum still tells what on the server came from here
+            prefs.backupThere = prefs.backupThere
+            prefs.backupHash = ""
+        }
+    }
 
     private companion object {
         const val MAX_BYTES = 5_000_000

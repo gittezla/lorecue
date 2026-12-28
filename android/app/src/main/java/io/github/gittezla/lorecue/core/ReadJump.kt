@@ -11,6 +11,9 @@ data class ReadJump(
     /** The earliest position before all jumps since: nothing beyond it has been read. -1 without. */
     val limit: Int = -1,
     val turns: Int = 0,
+    /** The wording at both places, only while the text is being replaced by another version ([TextMove]). */
+    val backWords: String = "",
+    val limitWords: String = "",
 ) {
     val open: Boolean get() = back >= 0
 

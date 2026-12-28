@@ -29,8 +29,7 @@ internal class HistoryScreen(host: Shell, private val itemId: String, title: Str
         for (e in entries) {
             val from = e.fromTime?.let { s(R.string.history_from, TimeText.clock(it)) }
             add(ctx.item(TimeText.clock(e.time), listOfNotNull(s(e.note.label), from, ctx.dayTime(e.at)).joinToString(SEPARATOR)) {
-                host.moveTo(itemId, e.time, Note.FROM_HISTORY)
-                host.toast(s(R.string.history_moved, TimeText.clock(e.time)))
+                if (host.moveTo(itemId, e.time, Note.FROM_HISTORY)) host.toast(s(R.string.history_moved, TimeText.clock(e.time)))
             })
         }
     }

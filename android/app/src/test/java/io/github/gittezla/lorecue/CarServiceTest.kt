@@ -493,4 +493,16 @@ class CarServiceTest {
         s.onTaskRemoved(null)
         assertTrue(shadowOf(s).isStoppedBySelf)
     }
+
+    /** The book was taken away while it was playing. The empty player ends when the app is swiped away. */
+    @Test
+    fun anEmptyPlayerEndsWithTheApp() {
+        val s = loaded()
+        play(s)
+        s.onTaskRemoved(null)
+        assertTrue(!shadowOf(s).isStoppedBySelf)
+        s.unload()
+        s.onTaskRemoved(null)
+        assertTrue(shadowOf(s).isStoppedBySelf)
+    }
 }

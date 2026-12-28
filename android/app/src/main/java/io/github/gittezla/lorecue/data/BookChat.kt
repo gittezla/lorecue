@@ -183,7 +183,7 @@ class BookChat(
         internal fun format(turns: List<ChatTurn>): String = toJson(turns).toString()
 
         internal fun toJson(turns: List<ChatTurn>): JSONArray = JSONArray().apply {
-            turns.forEach { put(JSONObject().put("question", it.question).put("answer", it.answer).put("until", it.until).put("chapter", it.chapter).put("at", it.at)) }
+            turns.forEach { put(JSONObject().put("question", it.question).put("answer", it.answer).put("until", it.until).put("chapter", it.chapter).put("at", it.at).apply { if (it.words.isNotEmpty()) put("words", it.words) }) }
         }
 
         internal fun parse(body: String): List<ChatTurn> = fromJson(runCatching { JSONArray(body) }.getOrNull())
@@ -191,6 +191,6 @@ class BookChat(
         /** An entry without question or answer is dropped, and one that does not say how much of the book it may contain. */
         internal fun fromJson(a: JSONArray?): List<ChatTurn> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }
             .filter { it.has("question") && it.has("answer") && it.optInt("until", -1) >= 0 }
-            .map { ChatTurn(it.optString("question"), it.optString("answer"), it.getInt("until"), it.optString("chapter"), it.optLong("at")) }
+            .map { ChatTurn(it.optString("question"), it.optString("answer"), it.getInt("until"), it.optString("chapter"), it.optLong("at"), it.optString("words")) }
     }
 }

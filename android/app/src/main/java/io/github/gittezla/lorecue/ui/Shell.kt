@@ -304,7 +304,13 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
             try {
                 lorecue.recorder.onSeek(itemId, from, time.coerceAtLeast(0.0), duration, note, loaded = false)
             } catch (_: SQLiteException) {
-                toast(R.string.play_not_saved)
+                // The position comes first and then the history, so perhaps only the old one is missing there
+                val set = lorecue.db.progress(itemId)?.time == time.coerceAtLeast(0.0)
+                toast(if (set) R.string.moved_without_history else R.string.play_not_saved)
+                if (set) {
+                    lorecue.sync.request(SyncReason.SEEK)
+                    postDataChanged()
+                }
                 return false
             }
         }
@@ -340,13 +346,16 @@ internal class Shell(context: Context, routes: List<String> = emptyList()) : Fra
             showNotice()
         }
         fun server(state: ServerProgress) = {
-            lorecue.sync.takeServer(e.itemId, state) { moveTo(e.itemId, state.time, Note.FROM_SERVER) }
-            dismiss()
+            when (lorecue.sync.takeServer(e.itemId, state) { moveTo(e.itemId, state.time, Note.FROM_SERVER) }) {
+                true -> dismiss()
+                false -> toast(R.string.answer_not_saved)
+                null -> Unit
+            }
         }
         val actions = when (e) {
-            is SyncEvent.Adopted -> listOf(R.string.undo to { moveTo(e.itemId, e.from, Note.UNDO); dismiss() }, R.string.ok to dismiss)
+            is SyncEvent.Adopted -> listOf(R.string.undo to { if (moveTo(e.itemId, e.from, Note.UNDO)) dismiss() }, R.string.ok to dismiss)
             // No way to close this one: until somebody decides, the book is not synced
-            is SyncEvent.Conflict -> listOf(R.string.notice_keep_phone to { lorecue.sync.keepPhone(e); dismiss() }, R.string.notice_take_server to server(e.server))
+            is SyncEvent.Conflict -> listOf(R.string.notice_keep_phone to { if (lorecue.sync.keepPhone(e)) dismiss() else toast(R.string.answer_not_saved) }, R.string.notice_take_server to server(e.server))
             is SyncEvent.Deferred -> listOf(R.string.notice_jump_there to server(e.server), R.string.ok to dismiss)
             is SyncEvent.Pushed -> emptyList()
         }

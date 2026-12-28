@@ -296,8 +296,8 @@ internal class LibraryScreen(host: Shell) : Screen(host) {
     /** Only the list on this phone changes. Positions, bookmarks and downloads stay, and the server is not told. */
     private fun setAside(item: ShelfBook) {
         // The clock of the server may be ahead of the one of the phone
-        lorecue.prefs.setAside(item.book.id, maxOf(System.currentTimeMillis(), item.usedAt))
-        host.toast(R.string.continue_removed)
+        val kept = lorecue.prefs.setAside(item.book.id, maxOf(System.currentTimeMillis(), item.usedAt))
+        host.toast(if (kept) R.string.continue_removed else R.string.continue_removed_for_now)
         reload()
     }
 

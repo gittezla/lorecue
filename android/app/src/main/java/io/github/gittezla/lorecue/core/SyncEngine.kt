@@ -68,6 +68,9 @@ class SyncEngine(
     /** Books missing on the server at the last sync. Their position stays pending, but retrying does not help. */
     val gone: Set<String> get() = goneItems
 
+    /** The account has left the phone. What is noted belonged to its books. Only while no sync is running. */
+    fun reset() = goneItems.clear()
+
     /**
      * Syncs all books. A network failure aborts ([IOException]), failures of single books are counted.
      * [onEvents] receives the events right after each book, so they are reported even if the connection breaks later.

@@ -11,6 +11,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import io.github.gittezla.lorecue.Lorecue
 import io.github.gittezla.lorecue.R
+import io.github.gittezla.lorecue.data.KeyStoreTrouble
 import io.github.gittezla.lorecue.data.StorageFull
 import io.github.gittezla.lorecue.net.Address
 import io.github.gittezla.lorecue.net.ServerProbe
@@ -179,6 +180,8 @@ internal class SignInScreen(host: Shell, private val again: Boolean = false) : S
             )
         } catch (_: StorageFull) {
             s(R.string.sign_in_no_space)
+        } catch (_: KeyStoreTrouble) {
+            s(R.string.sign_in_key_store)
         } catch (e: IOException) {
             ctx.explain(ServerProbe.problem(e), s(R.string.audiobookshelf))
         }

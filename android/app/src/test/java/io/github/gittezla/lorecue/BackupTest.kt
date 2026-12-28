@@ -37,12 +37,14 @@ class BackupTest {
     /** What is on the server, null without a backup. [failure] comes instead of an answer. */
     private var server: String? = null
     private var failure: Exception? = null
+    private var answerLost = false
     private var asked = 0
     private var sent = 0
     private val backup = ServerBackup(store, prefs, { asked++; failure?.let { throw it }; server }, { body ->
         failure?.let { throw it }
         sent++
         server = body
+        if (answerLost) throw IOException("the answer is lost")
     }, now = { clock })
 
     private fun turn(question: String, at: Long) = ChatTurn(question, "An answer", 3, "One", at)
@@ -387,5 +389,49 @@ class BackupTest {
         val before = asked
         assertEquals(Result.UNCHANGED, backup.run())
         assertEquals(before, asked)
+    }
+
+    /** The backup arrived, but the answer got lost. What is deleted after that must not come back as something of another phone. */
+    @Test
+    fun aLostAnswerBringsNothingDeletedBack() {
+        store.toggleBookmark("e-9", 4)
+        assertEquals(Result.SAVED, backup.run())
+        store.toggleBookmark("e-9", 5)
+        answerLost = true
+        assertEquals(Result.OFFLINE, backup.run())
+        store.toggleBookmark("e-9", 4)
+        // It may be lost more than once
+        assertEquals(Result.OFFLINE, backup.run())
+        store.toggleBookmark("e-9", 6)
+        answerLost = false
+        assertEquals(Result.SAVED, backup.run())
+        assertEquals(listOf(5, 6), checkNotNull(backup.saved()).books.getValue("e-9").marks.map { it.sentence })
+    }
+
+    /** Everything from the backup is on this phone now. Deleting some of it counts. */
+    @Test
+    fun whatIsDeletedAfterTheRestoreStaysDeleted() {
+        onServer(good)
+        assertEquals(Result.OFFER, backup.run())
+        backup.restore(checkNotNull(backup.offer))
+        store.toggleBookmark("e-1", 10)
+        assertEquals(Result.SAVED, backup.run())
+        assertEquals(listOf(20), checkNotNull(backup.saved()).books.getValue("e-1").marks.map { it.sentence })
+    }
+
+    /** After an update nobody has looked at the server yet. If it cannot be reached, nothing says that all is saved. */
+    @Test
+    fun withoutALookNothingCountsAsSaved() {
+        store.toggleBookmark("e-9", 4)
+        store.toggleBookmark("e-9", 5)
+        assertEquals(Result.SAVED, backup.run())
+        context.getSharedPreferences("settings", 0).edit().remove("backupThere").commit()
+        assertTrue(backup.unsaved)
+        failure = IOException("gone")
+        assertEquals(Result.OFFLINE, backup.secure())
+        failure = null
+        store.toggleBookmark("e-9", 4)
+        assertEquals(Result.SAVED, backup.run())
+        assertEquals(listOf(5), checkNotNull(backup.saved()).books.getValue("e-9").marks.map { it.sentence })
     }
 }
