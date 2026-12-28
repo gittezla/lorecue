@@ -347,6 +347,11 @@ class Covers(private val lorecue: Lorecue) {
     }
     private val missing = HashSet<String>()
 
+    /** Counts up when everything is deleted. What was on its way then belongs to the old account. Guarded by [missing]. */
+    private var generation = 0
+
+    private fun now() = synchronized(missing) { generation }
+
     fun file(itemId: String) = File(dir, "$itemId.jpg")
 
     /** The cover if it is in memory already. */
@@ -355,9 +360,10 @@ class Covers(private val lorecue: Lorecue) {
     /** Delivers the cover once it is there. [done] runs on the main thread, with null if there is none. */
     fun load(itemId: String, done: (Bitmap?) -> Unit) {
         memory.get(itemId)?.let { done(it); return }
+        val asked = now()
         lorecue.io.execute {
             val bitmap = runCatching { decode(itemId) ?: fetch(itemId) }.getOrNull()
-            if (bitmap != null) memory.put(itemId, bitmap)
+            synchronized(missing) { if (bitmap != null && asked == generation) memory.put(itemId, bitmap) }
             lorecue.main.post { done(bitmap) }
         }
     }
@@ -378,16 +384,21 @@ class Covers(private val lorecue: Lorecue) {
         return decode(itemId)
     }
 
-    private fun download(itemId: String, to: File): Boolean =
-        lorecue.api.http.newCall(Request.Builder().url(lorecue.api.coverUrl(itemId)).build()).execute().use { response ->
-            if (response.code == 404) synchronized(missing) { missing += itemId }
+    private fun download(itemId: String, to: File): Boolean {
+        val asked = now()
+        return lorecue.api.http.newCall(Request.Builder().url(lorecue.api.coverUrl(itemId)).build()).execute().use { response ->
+            if (response.code == 404) synchronized(missing) { if (asked == generation) missing += itemId }
             if (response.isSuccessful) to.outputStream().use { out -> response.body.byteStream().copyTo(out) }
             response.isSuccessful
         }
+    }
 
     fun clear() {
-        memory.evictAll()
-        synchronized(missing) { missing.clear() }
+        synchronized(missing) {
+            generation++
+            missing.clear()
+            memory.evictAll()
+        }
         dir.listFiles()?.forEach { it.delete() }
     }
 }

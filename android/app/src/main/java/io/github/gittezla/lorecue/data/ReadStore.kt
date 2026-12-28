@@ -364,7 +364,12 @@ class ReadStore(
         // The book may have been opened while fetching
         if (!isOpen(key)) return Renewal.LATER
         val version = entries[key]?.version.orEmpty()
-        runCatching { waiting = Triple(key, version, fetchBook(key, version)) }
+        val asked = generation
+        runCatching {
+            val text = fetchBook(key, version)
+            // Signed out while it was on its way: it belongs to nobody any more
+            synchronized(texts) { if (asked == generation) waiting = Triple(key, version, text) }
+        }
         return Renewal.REOPEN
     }
 
@@ -392,7 +397,22 @@ class ReadStore(
 
     /** The text as it is on the phone, without asking the server. Blocks; null if it is missing. */
     fun loadLocal(key: String): ReadBook? = memory?.takeIf { it.key == key } ?: synchronized(texts) {
-        memory?.takeIf { it.key == key } ?: read(key)?.also { memory = it }
+        memory?.takeIf { it.key == key } ?: read(key)?.takeIf { settled(key, it) }?.also { memory = it }
+    }
+
+    /**
+     * If [save] broke off, the new text is here with the numbers of the old one. Without a network nobody calls [save]
+     * again, so this converts them by their wording. Where nothing is left to do it changes nothing. false if it could
+     * not be stored, and the text is not shown then.
+     */
+    private fun settled(key: String, text: ReadBook): Boolean {
+        val mine = own(key)
+        if (mine.empty || text.version == version(key)) return true
+        val moved = TextMove.moved(null, text, mine)
+        return runCatching {
+            setJump(key, TextMove.moved(null, text, jump(key)))
+            if (moved != mine) write(key, moved)
+        }.isSuccess
     }
 
     private fun read(key: String): ReadBook? = if (!cached(key)) null else runCatching { ReadJson.book(unzip(file(key))) }.getOrNull()
@@ -544,6 +564,8 @@ class ReadStore(
     internal fun save(key: String, json: ByteArray, version: String, asked: Int = generation) = synchronized(texts) {
         if (asked != generation || (isOpen(key) && cached(key))) return@synchronized
         val new = ReadJson.book(json.toString(Charsets.UTF_8))
+        // Every place would end up at the beginning and stay there
+        check(new.sentences.isNotEmpty()) { "The text is empty" }
         val changed = version(key) != version
         val mine = own(key)
         val old = if (changed && !mine.empty) read(key) else null

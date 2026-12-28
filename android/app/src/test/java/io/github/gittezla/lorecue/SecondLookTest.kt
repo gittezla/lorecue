@@ -3,6 +3,7 @@ package io.github.gittezla.lorecue
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import io.github.gittezla.lorecue.core.ChatTurn
 import io.github.gittezla.lorecue.core.Note
 import io.github.gittezla.lorecue.core.ReadJump
@@ -33,6 +34,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
 import java.io.File
+import java.io.IOException
 import java.util.zip.GZIPOutputStream
 import kotlin.concurrent.thread
 
@@ -91,6 +93,41 @@ class SecondLookTest {
         app.recorder.onPlay("next", 0.0)
         app.recorder.onTick("next", 0.0, 1000.0)
         assertTrue(app.db.heardDays().toString(), app.db.heardDays().values.all { it < 1.0 })
+    }
+
+    /** A cover and a text were on their way while somebody signed out. They arrive for nobody. */
+    @Test
+    fun whatArrivesAfterSigningOutIsNotKept() = ScreenRig().use { rig ->
+        val covers = rig.lorecue.covers
+        val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        covers.file("late").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        var done = false
+        val lock = covers.javaClass.getDeclaredField("missing").apply { isAccessible = true }.get(covers)!!
+        synchronized(lock) {
+            covers.load("late") { done = true }
+            // It has read the file by now and is about to keep it
+            Thread.sleep(500)
+            covers.clear()
+        }
+        rig.waitFor("The cover") { done }
+        assertNull(covers.ready("late"))
+
+        version = "v1"
+        var fetched = 0
+        lateinit var s: ReadStore
+        s = ReadStore(
+            context,
+            { JSONObject().put("books", JSONArray().put(JSONObject().put("key", "k").put("title", "Sample").put("version", version))).toString() },
+            { fetched++; text().also { if (fetched == 2) s.clear() } },
+        )
+        s.refreshList()
+        s.open("k")
+        version = "v2"
+        s.renew("k")
+        assertEquals(2, fetched)
+        s.refreshList()
+        s.load("k")
+        assertEquals("fetched for the new account and not left over", 3, fetched)
     }
 
     // ---- A full storage ----
@@ -175,6 +212,11 @@ class SecondLookTest {
         TokenVault(context).save(tokens.copy(access = "c"))
         assertEquals(key, TestKeyStore.key())
         assertEquals("c", TokenVault(context).load()?.access)
+        // Twice in a row counts as broken. A new key takes over, and the tokens can be read
+        TestKeyStore.failures = 2
+        TokenVault(context).save(tokens.copy(access = "d"))
+        assertFalse(key == TestKeyStore.key())
+        assertEquals("d", TokenVault(context).load()?.access)
         // It does not work at all. That is not a problem of the network, and the screen says so
         TestKeyStore.failures = 100
         try {
@@ -234,6 +276,21 @@ class SecondLookTest {
             // And now as if it had happened right after the text
             file.deleteRecursively()
             GZIPOutputStream(file.outputStream()).use { it.write(text()) }
+
+            // Without a network nothing is fetched. The numbers still have to fit the text that is shown
+            val reading = context.getSharedPreferences("reading", 0)
+            val left = reading.all.toMap()
+            val chat = File(context.filesDir, "texts/k.questions.json")
+            val asked = chat.readText()
+            val offline = ReadStore(context, { throw IOException("gone") }, { throw IOException("gone") })
+            repeat(2) {
+                assertEquals(after.size, offline.open("k")?.sentences?.size)
+                assertEquals(if (end) after.size else 3, offline.position("k")?.sentence)
+                assertEquals(ReadJump(3, 1, 1), offline.jump("k"))
+                assertEquals(listOf(2, after.size), BookChat.parse(offline.chat("k")).map { it.until })
+            }
+            reading.edit().clear().apply { left.forEach { (k, v) -> if (v is String) putString(k, v) else if (v is Int) putInt(k, v) } }.commit()
+            chat.writeText(asked)
 
             val again = store()
             again.refreshList()

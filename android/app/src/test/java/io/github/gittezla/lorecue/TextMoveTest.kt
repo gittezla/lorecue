@@ -31,6 +31,17 @@ class TextMoveTest {
         assertEquals(moved, TextMove.moved(null, new, moved))
     }
 
+    /** The first place in an empty text is not the end of the book. */
+    @Test
+    fun anEmptyTextIsNotReadToTheEnd() {
+        val empty = ReadBook("k", "", "T", "v", 0.0, emptyList(), intArrayOf(), booleanArrayOf(), emptyArray(), doubleArrayOf())
+        val data = BackupBook(ReadMark(0, 7), turns = listOf(ChatTurn("Who?", "She.", 0, "", 1)))
+        val moved = TextMove.moved(empty, old, data)
+        assertEquals(0, moved.position?.sentence)
+        assertEquals(0, moved.turns.single().until)
+        assertEquals(0, TextMove.moved(null, old, TextMove.moved(null, empty, data)).position?.sentence)
+    }
+
     @Test
     fun usesTheAudioTimeWhenTheSentenceWasRewritten() {
         val timed = book("One was here.", "Two was here.", "Three was here.", "Four was here.", times = doubleArrayOf(0.0, 10.0, 20.0, 30.0))

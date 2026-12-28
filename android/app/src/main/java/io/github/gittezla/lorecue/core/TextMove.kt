@@ -16,9 +16,9 @@ object TextMove {
     /** Stands for the wording behind the last sentence, where the whole book is known. No text contains this character. */
     private const val END = "\u0003"
 
-    /** The wording from a sentence on, [END] right behind the last one and empty outside the text. */
+    /** The wording from a sentence on, [END] right behind the last one and empty outside the text. In an empty text nothing is known. */
     fun words(book: ReadBook, sentence: Int): String {
-        if (sentence == book.sentences.size) return END
+        if (sentence == book.sentences.size && sentence > 0) return END
         if (sentence !in book.sentences.indices) return ""
         val out = StringBuilder()
         var i = sentence
@@ -88,7 +88,7 @@ object TextMove {
         return BackupBook(
             position = known.position?.let {
                 // Behind the last sentence means that the book was read to the end. Without the wording only the number says so
-                moved(new, if (it.words.isEmpty() && it.sentence == new.sentences.size) it.copy(words = END) else it)
+                moved(new, if (it.words.isEmpty() && it.sentence > 0 && it.sentence == new.sentences.size) it.copy(words = END) else it)
             },
             // Bookmarks carry no audio time; here it only helps to find them again
             marks = known.marks.map { m -> moved(new, m.copy(time = old?.timeFor(m.sentence) ?: -1.0)).copy(time = m.time) }.distinctBy { it.sentence }.sortedBy { it.sentence },

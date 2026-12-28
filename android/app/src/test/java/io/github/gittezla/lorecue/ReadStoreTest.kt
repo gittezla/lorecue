@@ -377,6 +377,11 @@ class ReadStoreTest {
         texts["e"] = "<html>please wait</html>"
         s.refreshList()
         assertEquals("Sample v1", s.load("e")?.title)
+        // Neither does a text without a single sentence. The place in the old one would be lost
+        s.setPosition("e", 4)
+        text("e", emptyList(), "v2")
+        assertEquals("Sample v1", s.load("e")?.title)
+        assertEquals(4, s.position("e")?.sentence)
         listing = "<html>"
         assertFalse(s.refreshList())
         assertEquals(1, s.all().size)
